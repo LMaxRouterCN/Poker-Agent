@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokerAgent
 // @namespace    http://tampermonkey.net/
-// @version      62
+// @version      63
 // @author       LMaxRouterCN
 // @description  PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
 // @match        *://*/*
@@ -1571,8 +1571,8 @@
     let _isCalibrating = false;
     let _dispatchRetryCount = 0;
     const MAX_DISPATCH_RETRIES = 3;
-    const TASK_START = '\n<|im_start|>pokeragent-system\n=== Poker Agent Task ===\n';
-    const TASK_END = '\n=== Poker Agent Task End ===\n<|im_end|>\n';
+    const TASK_START = '\n<poker_agent_task>\n=== Poker Agent Task ===\n';
+    const TASK_END = '\n=== Poker Agent Task End ===\n</poker_agent_task>\n';
 
     let _runtimePort = 0; // 【新增】运行时端口覆盖：0=跟随配置。只活在内存，永不写 GM 存储，页面刷新即失效
     function _agentEndpoint(path) {

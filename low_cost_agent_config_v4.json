@@ -3,7 +3,8 @@
     "https://chatglm.cn/",
     "https://chat.deepseek.com/",
     "https://www.kimi.com/",
-    "https://chat.qwen.ai/"
+    "https://chat.qwen.ai/",
+    "https://original.chatglm.cn/"
   ],
   "debugMode": true,
   "defaults": {
@@ -71,7 +72,7 @@
       "selSendButton": "div.enter",
       "selSendButtonContainer": "",
       "selAnswerItem": "div.panel > div.flex.flex-x-between.flex-y-start > div.answer-content.flex1:nth-child(2) > div.code-box.flex1:nth-child(2) > div.answer-content-wrap",
-      "selCodeContentElement": "div.code-no-artifacts > div.markdown-body.md-code.md-body:nth-child(2) > div.language.language- > pre.hljs > code",
+      "selCodeContentElement": "pre.hljs",
       "selCodeCopyButton": "div.copy-button",
       "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,top,button-mask,flex,flex-center",
       "cleanRemoveButtonLike": true,
@@ -97,9 +98,9 @@
       "showAutoSendToggle": true,
       "autoSendTogglePos": "top",
       "autoSendMode": "none",
-      "memoryInjectFrequency": 1,
+      "memoryInjectFrequency": 2,
       "showWatchdog": true,
-      "watchdogMsg": "[agent] 唤醒并二次确认,未在此次回答内检测到指令,任务是否已完成?如果确认完成,请回复【double_check】.",
+      "watchdogMsg": "[agent] 唤醒并二次确认,未在此次回答内检测到指令,任务是否已完成?要停止唤醒,请回复【double_check】.",
       "watchdogQuietMs": 500,
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
@@ -223,6 +224,69 @@
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
       "watchdogQuietMs": 0,
+      "fpVersion": 2
+    },
+    "https://original.chatglm.cn/": {
+      "apiUrl": "http://127.0.0.1:9966/agent-exec",
+      "selChatContainer": "div.detail.chatScrollContainer.conversation-list",
+      "selInputBox": "textarea.scroll-display-none",
+      "selSendButton": "div.enter",
+      "selSendButtonContainer": "",
+      "selAnswerItem": "div.panel > div.flex.flex-x-between.flex-y-start > div.answer-content.flex1:nth-child(2) > div.code-box.flex1:nth-child(2) > div.answer-content-wrap",
+      "selCodeContentElement": "pre.hljs",
+      "selCodeCopyButton": "div.copy-button",
+      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,top,button-mask,flex,flex-center",
+      "cleanRemoveButtonLike": true,
+      "cleanRemovePre": true,
+      "textCleanRules": [
+        {
+          "find": "\\u00A0",
+          "replace": "\\u0020",
+          "isRegex": false,
+          "isUnicode": true,
+          "enabled": true
+        },
+        {
+          "find": "”",
+          "replace": "\"",
+          "isRegex": false,
+          "isUnicode": false,
+          "enabled": true
+        },
+        {
+          "find": "“",
+          "replace": "\"",
+          "isRegex": false,
+          "isUnicode": false,
+          "enabled": true
+        }
+      ],
+      "codeTrimStart": 0,
+      "codeTrimEnd": 0,
+      "sendBtnBusyFingerprints": [
+        "DIV||enter is-main-chat searching|DIV|0|||"
+      ],
+      "sendBtnIdleFingerprints": [
+        "DIV||enter is-main-chat|DIV|0|||"
+      ],
+      "sendBtnSendableFingerprints": [
+        "DIV||enter is-main-chat m-three-row|DIV|0|||"
+      ],
+      "sendDebounceDelay": 1000,
+      "copyInterceptTimeout": 800,
+      "verifyMode": "double",
+      "verifyRetryTimes": 30,
+      "verifyRetryInterval": 1000,
+      "waitDelayAfterDone": 1000,
+      "showAutoSendToggle": true,
+      "autoSendTogglePos": "top",
+      "autoSendMode": "enter",
+      "memoryInjectFrequency": 2,
+      "showWatchdog": true,
+      "watchdogMsg": "[agent] 唤醒并二次确认,未在此次回答内检测到指令,任务是否已完成?要停止唤醒,请回复【double_check】.",
+      "watchdogQuietMs": 500,
+      "memoryInjectTimeout": 3000,
+      "allowAnswerShrink": false,
       "fpVersion": 2
     }
   }
