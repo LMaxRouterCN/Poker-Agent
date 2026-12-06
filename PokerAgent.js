@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokerAgent
 // @namespace    http://tampermonkey.net/
-// @version      65
+// @version      66
 // @author       LMaxRouterCN
 // @description  PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
 // @match        *://*/*
@@ -3977,10 +3977,18 @@
             // ── 苏醒守卫②（回答级）：流式是前缀追加；快照不再是当前文本前缀 = 已发生回答切换。
             // 策略：指令仍入队（宁可重复不可丢件；此刻 Set 已被轮次复位清空，可能重复执行，属接受代价），
             // 但严禁用旧回答的快照推进属于新回答坐标系的全局游标（防污染）
-            const currentRaw = lastAnswer.textContent;
-            const isSameAnswer = currentRaw.startsWith(snapshotRaw);
+            // ── 苏醒守卫②（回答级·改判据）：同回答判定从"文本前缀比对"改为"元素同一性"。
+            // 旧判据假设流式期间 textContent 纯前缀追加，实测不成立：markdown 边流边重渲染
+            // （列表符消失/代码围栏合拢成pre/思考区折叠）会改写中段文本，导致流式期间每个
+            // mutation 批次都误报"回答已切换"→游标冻结→每批全量重提取→部分成型的代码块产出
+            // 不同指令文本绕过去重→同一指令重复派发(实测1+1+2个任务ID)。
+            // 新判据：挂起后重查容器，末位回答节点===挂起前捕获的节点 且 回答数不变 ⇒ 同一回答。
+            // 中段文本改写造成的游标偏移漂移由两道既有保险兜底：rawLen<游标 归零重扫 + 指令去重表
+            const liveAnswers = [...currentContainer.querySelectorAll(answerSel)];
+            const liveLast = liveAnswers[liveAnswers.length - 1];
+            const isSameAnswer = (liveLast === lastAnswer) && (liveAnswers.length === answers.length);
             if (!isSameAnswer) {
-                log('INFO', `🔀 挂起期间回答已切换 (快照${snapshotRaw.length}字符 → 当前${currentRaw.length}字符)，保留指令入队但不更新游标`);
+                log('INFO', `🔀 挂起期间回答已切换 (回答数 ${answers.length}→${liveAnswers.length} 或末位节点被替换)，保留指令入队但不更新游标`);
             }
             re.lastIndex = 0;
             const newCmds = [];
