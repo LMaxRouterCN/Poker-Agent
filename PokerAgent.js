@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokerAgent
 // @namespace    http://tampermonkey.net/
-// @version      63
+// @version      64
 // @author       LMaxRouterCN
 // @description  PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
 // @match        *://*/*
@@ -25,10 +25,10 @@
     /* ================================================================
      * 1. 存储与配置
      * ================================================================ */
-    // 【指纹V2】指纹公式版本号：指纹生成算法换代时递增。_migrateStore 检测到配置内版本号
+    // 【指纹V3】指纹公式版本号：指纹生成算法换代时递增。_migrateStore 检测到配置内版本号
     // 与此不一致即清空存量指纹数组——旧公式产出的字符串在新公式下永不命中（哑弹），
     // 留着会让 _waitForLLMFinish 立即误判"脱离忙碌态"提前放行。必须定义在 SITE_DEFAULTS 之前
-    const FINGERPRINT_VERSION = 2;
+    const FINGERPRINT_VERSION = 3;
 
     const SITE_DEFAULTS = {
         apiUrl: 'http://127.0.0.1:9966/agent-exec',
@@ -1832,30 +1832,41 @@
 
     /* 拦截流程重构：由"装卸补丁的收费站"降级为纯订阅消费者 */
     function _interceptCopy(btn) {
-        return new Promise(resolve => {
-            let settled = false; // 先达即结算锁：消费者/定时器双入口竞争保护
-            const timeout = _getClipInterceptTimeout(); // 统一走公共读取，0语义不再被吞
-            const done = (val) => {
-                if (settled) return; // 幂等：消费达成or超时只生效其一
-                settled = true;
-                clearTimeout(timer);
-                const idx = _clipConsumers.indexOf(consume); // 无论败退还是收割都要离开队列
-                if (idx !== -1) _clipConsumers.splice(idx, 1);
-                resolve(val); // val为null表示窗口期颗粒无收
-            };
-            const consume = (text) => done(text); // 收割回调：闸门广播直达此处
-            _clipConsumers.push(consume); // ★先占位后点击：确保click同步链内的广播不脱靶
-            const timer = setTimeout(() => {
-                done(null);
-                // 【新增·改动9】环境警示：闸门自启动以来从未广播过任何内容 → hook可能未命中页面真实环境
-                if (!_gateEverFired) {
-                    log('WARN', '🛃 闸门自启动以来从未广播过复制内容，当前环境可能未命中页面复制通道(常见于脚本管理器沙箱差异)。可通过油猴菜单"🧪 剪贴板闸门自检"验证');
-                }
-            }, timeout);
-            // 【注·改动9】变量名保持timer，等待窗口值来自_getClipInterceptTimeout()不变
-            btn.click(); // 唯一动源：其余交给总闸门
-        });
+      return new Promise(resolve => {
+        let settled = false;
+        let lastText = null;    // 窗口内最后一次广播载荷
+        let flushTimer = null;  // 静默结算计时器
+        const timeout = _getClipInterceptTimeout();
+        // 【修复R23】多广播累积窗口：实测单次点击可触发多次复制广播，且首次广播可能携带
+        // 上一次复制遗留的旧选区（=上一代码块内容），第二次才是本块内容。旧版"首个非空广播
+        // 即结算"导致块内容整体错位一格、最后一块永远丢失。改为：每次广播重置静默计时，
+        // 静默满 FLUSH_MS 才结算取最后一次；超时仍无广播才回 null（回退读元素文本）。
+        // 注意：这不是盲目休眠——窗口只在首个广播到达后才起表，纯事件驱动；
+        // copyInterceptTimeout=0 时窗口自然失效（超时计时器先到，取走已同步收集的最后值）
+        const FLUSH_MS = 60;
+        const done = (val) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          clearTimeout(flushTimer);
+          const idx = _clipConsumers.indexOf(consume);
+          if (idx !== -1) _clipConsumers.splice(idx, 1);
+          if (val === null && !_gateEverFired) {
+            log('WARN', '🛃 闸门自启动以来从未广播过复制内容，当前环境可能未命中页面复制通道(常见于脚本管理器沙箱差异)。可通过油猴菜单"🧪 剪贴板闸门自检"验证');
+          }
+          resolve(val);
+        };
+        const consume = (text) => {
+          lastText = String(text);
+          if (flushTimer) clearTimeout(flushTimer);
+          flushTimer = setTimeout(() => done(lastText), FLUSH_MS); // 续命：静默满窗才结算
+        };
+        _clipConsumers.push(consume);
+        const timer = setTimeout(() => done(lastText), timeout); // 超时兜底：带上已收集的最后值
+        btn.click();
+      });
     }
+
 
     function _findCopyButton(codeEl, btnSel, codeSel, scopeEl) {
         const inner = codeEl.querySelector(btnSel);
@@ -2087,35 +2098,54 @@
     }
 
     function _getSendBtnFingerprint(selOverride) {
-        // 【修复R6】可选选择器覆盖：校准时让"面板现填未保存"的选择器参与指纹计算（指纹与锚点必须同源，
-        // 否则校准对象和判定对象脱节）。运行时路径不传，行为不变
-        const c = selOverride ? { ...cfgLoad(), ...selOverride } : cfgLoad();
-        if (c.selSendButtonContainer) {
-            const container = document.querySelector(c.selSendButtonContainer);
-            if (!container) return 'CONTAINER_MISSING';
-            const parts = [];
-            for (const child of container.children) {
-                const tag = child.tagName;
-                const cls = (typeof child.className === 'string' ? child.className : '').split(/\s+/).filter(c => c && !_isPureHashClass(c)).join('.');
-                const text = child.textContent.replace(/\s+/g, ' ').trim().slice(0, 40);
-                const disabled = child.disabled ? '1' : '0';
-                const ariaDisabled = child.getAttribute('aria-disabled') || '';
-                const ariaLabel = child.getAttribute('aria-label') || '';
-                parts.push(`${tag}[${cls}][${text}][d:${disabled}][ad:${ariaDisabled}][al:${ariaLabel}][ic:${_iconSignature(child)}]`); // 【指纹V2】每个直接子元素追加图标签名段[ic:...]，与按钮分支同步具备图标判别力
-            }
-            return `C:${parts.join('|')}`;
+      // 【修复R6】可选选择器覆盖：校准时让"面板现填未保存"的选择器参与指纹计算（指纹与锚点必须同源，
+      // 否则校准对象和判定对象脱节）。运行时路径不传，行为不变
+      const c = selOverride ? { ...cfgLoad(), ...selOverride } : cfgLoad();
+      if (c.selSendButtonContainer) {
+        const container = document.querySelector(c.selSendButtonContainer);
+        if (!container) return 'CONTAINER_MISSING';
+        /* 【指纹V3·载体收敛】容器指纹取值范围从"全部直接子元素"收窄为"仅发送按钮所在的子树分支"：
+         * 与发送按钮同级的无关元素（如思考等级切换按钮）的状态变化不再污染指纹，消除
+         * "指纹看全容器、点击只认一个"的隐式错位。载体判定：selSendButton 在容器内定位到的
+         * 元素(carrier)在容器直接子层的祖先（child.contains(carrier) 对自身也为 true）取完整判别段，
+         * 其余子元素只留标签名占位。carrier 缺失（未填/语法错误/按钮不在容器内）时回退旧行为全量段，
+         * 判别面只扩不缩，配置缺陷场景安全降级 */
+        let carrier = null;
+        if (c.selSendButton) {
+          try { carrier = container.querySelector(c.selSendButton); } catch (_) { carrier = null; }
         }
-        if (!c.selSendButton) return null;
-        const el = document.querySelector(c.selSendButton);
-        if (!el) return 'ELEMENT_MISSING';
-        const style = el.getAttribute('style') || '';
-        const cls = typeof el.className === 'string' ? el.className : '';
-        const innerTag = el.firstElementChild ? el.firstElementChild.tagName : '';
-        const disabled = el.disabled ? '1' : '0';
-        const ariaDisabled = el.getAttribute('aria-disabled') || '';
-        const ariaLabel = el.getAttribute('aria-label') || '';
-        return `${el.tagName}|${style}|${cls}|${innerTag}|${disabled}|${ariaDisabled}|${ariaLabel}|${_iconSignature(el)}`; // 【指纹V2】末位追加后代图标签名段：忙/闲图标不同的站点（如 DeepSeek send↔stop）靠此段区分。即使签名为空也追加'|'，保证新旧公式产物字符串必不相同
+        const parts = [];
+        for (const child of container.children) {
+          if (!carrier || child.contains(carrier)) {
+            // 载体分支（或无载体回退）：完整判别段，字段与按钮分支对齐
+            const tag = child.tagName;
+            const cls = (typeof child.className === 'string' ? child.className : '').split(/\s+/).filter(c => c && !_isPureHashClass(c)).join('.');
+            const text = child.textContent.replace(/\s+/g, ' ').trim().slice(0, 40);
+            const disabled = child.disabled ? '1' : '0';
+            const ariaDisabled = child.getAttribute('aria-disabled') || '';
+            const ariaLabel = child.getAttribute('aria-label') || '';
+            parts.push(`${tag}[${cls}][${text}][d:${disabled}][ad:${ariaDisabled}][al:${ariaLabel}][ic:${_iconSignature(child)}]`);
+            // 每个直接子元素追加图标签名段[ic:...]，与按钮分支同步具备图标判别力
+          } else {
+            // 非载体：纯标签名占位，该子树内任何变化（class/文本/图标/disabled）均不影响指纹
+            parts.push(child.tagName);
+          }
+        }
+        return `C2:${parts.join('|')}`; // 【指纹V3】前缀换代：旧 C: 指纹在此公式下永不命中（哑弹自然失效）
+      }
+      if (!c.selSendButton) return null;
+      const el = document.querySelector(c.selSendButton);
+      if (!el) return 'ELEMENT_MISSING';
+      const style = el.getAttribute('style') || '';
+      const cls = typeof el.className === 'string' ? el.className : '';
+      const innerTag = el.firstElementChild ? el.firstElementChild.tagName : '';
+      const disabled = el.disabled ? '1' : '0';
+      const ariaDisabled = el.getAttribute('aria-disabled') || '';
+      const ariaLabel = el.getAttribute('aria-label') || '';
+      return `${el.tagName}|${style}|${cls}|${innerTag}|${disabled}|${ariaDisabled}|${ariaLabel}|${_iconSignature(el)}`;
+      // 【指纹V2】末位追加后代图标签名段：忙/闲图标不同的站点（如 DeepSeek send↔stop）靠此段区分。即使签名为空也追加'|'，保证新旧公式产物字符串必不相同
     }
+
 
     /**
      * 【修复H】发送按钮指纹事件观察器：监听指纹取值基准(容器或按钮)的变化即回调。
@@ -3141,42 +3171,40 @@
     }
 
     function _trySendByClick() {
-        const c = cfgLoad();
-        if (c.selSendButtonContainer) {
-            const container = document.querySelector(c.selSendButtonContainer);
-            if (!container) {
-                log('ERR', '找不到发送按钮容器');
-                return false;
-            }
-            if (c.selSendButton) {
-                const btn = container.querySelector(c.selSendButton);
-                if (btn) {
-                    btn.click();
-                    log('INFO', '👆 点击发送按钮(容器内精确定位)');
-                    return true;
-                }
-            }
-            const clickable = container.querySelector('button, [role="button"], a[href], input[type="submit"]');
-            if (clickable) {
-                clickable.click();
-                log('INFO', '👆 点击发送按钮(容器内自动查找)');
-                return true;
-            }
-            log('ERR', '容器内未找到可点击元素');
-            return false;
+      const c = cfgLoad();
+      if (c.selSendButtonContainer) {
+        // 【修复R22】容器查询语法守卫：非法选择器裸调会抛 SyntaxError 炸穿 _executeSend，
+        // 变成 unhandled rejection（发送链静默死亡，调试台无日志）
+        let container = null;
+        try { container = document.querySelector(c.selSendButtonContainer); } catch (e) {
+          log('ERR', `发送按钮容器选择器语法错误: "${c.selSendButtonContainer}" - ${e.message}`);
+          return false;
         }
-        if (!c.selSendButton) {
-            log('WARN', '未配置发送按钮选择器，无法点击发送');
-            return false;
+        if (!container) { log('ERR', '找不到发送按钮容器'); return false; }
+        if (c.selSendButton) {
+          // 【修复R22】精确定位语法守卫：异常时跳过精确定位，落入下方容器内自动查找分支
+          let btn = null;
+          try { btn = container.querySelector(c.selSendButton); } catch (e) {
+            log('WARN', `发送按钮选择器语法错误: "${c.selSendButton}" - ${e.message}，回退容器内自动查找`);
+          }
+          if (btn) { btn.click(); log('INFO', '👆 点击发送按钮(容器内精确定位)'); return true; }
         }
-        const btn = document.querySelector(c.selSendButton);
-        if (!btn) {
-            log('ERR', '找不到发送按钮，无法点击发送');
-            return false;
-        }
-        btn.click();
-        log('INFO', '👆 点击发送按钮发送');
-        return true;
+        const clickable = container.querySelector('button, [role="button"], a[href], input[type="submit"]');
+        if (clickable) { clickable.click(); log('INFO', '👆 点击发送按钮(容器内自动查找)'); return true; }
+        log('ERR', '容器内未找到可点击元素');
+        return false;
+      }
+      if (!c.selSendButton) { log('WARN', '未配置发送按钮选择器，无法点击发送'); return false; }
+      // 【修复R22】裸按钮分支同款守卫
+      let btn = null;
+      try { btn = document.querySelector(c.selSendButton); } catch (e) {
+        log('ERR', `发送按钮选择器语法错误: "${c.selSendButton}" - ${e.message}`);
+        return false;
+      }
+      if (!btn) { log('ERR', '找不到发送按钮，无法点击发送'); return false; }
+      btn.click();
+      log('INFO', '👆 点击发送按钮发送');
+      return true;
     }
 
     /* ================================================================
@@ -3619,8 +3647,17 @@
     function _updateTogglePosition() {
         if (!_toggleEl) return;
         const c = cfgLoad();
-        const targetSel = c.selSendButtonContainer || c.selSendButton;
-        const btn = document.querySelector(targetSel);
+        /* 【改·浮窗锚点】定位基准从"容器优先"改为"发送按钮优先"：容器会把同级无关元素
+         * （如思考等级切换按钮）一并框入，浮窗贴容器边缘时视觉上偏离发送按钮本体。
+         * 回退链：发送按钮(未配置/语法错误/未命中) → 容器 → 放弃本次定位（浮窗原地不动）。
+         * 语法守卫随行：本函数经 requestAnimationFrame 被全局 MutationObserver 高频调用，
+         * 非法选择器若裸抛会在每个 mutation 批次重复炸出异常 */
+        let btn = null;
+        for (const sel of [c.selSendButton, c.selSendButtonContainer]) {
+          if (!sel) continue;
+          try { btn = document.querySelector(sel); } catch (e) { btn = null; }
+          if (btn) break;
+        }
         if (!btn) return;
         const br = btn.getBoundingClientRect();
         // 【修复R15】零尺寸并入隐藏分支:按钮从布局消失(display:none/未挂载)时 rect 归零,
