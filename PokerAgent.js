@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         PokerAgent
 // @namespace    http://tampermonkey.net/
-// @version      66
+// @version      67
 // @author       LMaxRouterCN
 // @description  PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
 // @match        *://*/*
@@ -2608,7 +2608,7 @@
                             if (data.memory && data.memory.trim()) {
                                 const input = document.querySelector(c.selInputBox);
                                 if (input) {
-                                    const memoryBlock = `<memory>\n${data.memory}\n</memory>\n`;
+                                    const memoryBlock = `\n<memory>\n${data.memory}\n</memory>\n`;
                                     let currentText = '';
                                     if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
                                         currentText = input.value;
