@@ -16,9 +16,6 @@
     "selAnswerItem": "div.qwen-markdown",
     "selCodeContentElement": "",
     "selCodeCopyButton": "",
-    "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason",
-    "cleanRemoveButtonLike": true,
-    "cleanRemovePre": true,
     "textCleanRules": [
       {
         "find": "\\u00A0",
@@ -62,32 +59,121 @@
     "watchdogQuietMs": 500,
     "memoryInjectTimeout": 3000,
     "allowAnswerShrink": false,
-    "fpVersion": 2
+    "fpVersion": 3,
+    "cleanRules": [
+      {
+        "selector": "[class*=\"thinking\"]",
+        "enabled": true,
+        "label": "class 含 thinking"
+      },
+      {
+        "selector": "[class*=\"reasoning\"]",
+        "enabled": true,
+        "label": "class 含 reasoning"
+      },
+      {
+        "selector": "[class*=\"probe\"]",
+        "enabled": true,
+        "label": "class 含 probe"
+      },
+      {
+        "selector": "[class*=\"deepseek-reason\"]",
+        "enabled": true,
+        "label": "class 含 deepseek-reason"
+      },
+      {
+        "selector": "details",
+        "enabled": true,
+        "label": "折叠块 details"
+      },
+      {
+        "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+        "enabled": true,
+        "label": "按钮/操作类元素"
+      }
+    ]
   },
   "perSite": {
     "https://chatglm.cn/": {
       "apiUrl": "http://127.0.0.1:9966/agent-exec",
-      "selChatContainer": "div.detail.chatScrollContainer.conversation-list",
-      "selInputBox": "textarea.scroll-display-none",
-      "selSendButton": "div.enter",
-      "selSendButtonContainer": "",
-      "selAnswerItem": "div.panel > div.flex.flex-x-between.flex-y-start > div.answer-content.flex1:nth-child(2) > div.code-box.flex1:nth-child(2) > div.answer-content-wrap",
-      "selCodeContentElement": "pre.hljs",
-      "selCodeCopyButton": "div.copy-button",
-      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,top,button-mask,flex,flex-center",
-      "cleanRemoveButtonLike": true,
-      "cleanRemovePre": true,
+      "selChatContainer": "div.messages-wrapper",
+      "selInputBox": "textarea.el-textarea__inner",
+      "selSendButton": "button.send-button",
+      "selSendButtonContainer": "div.send-action",
+      "selAnswerItem": "div.message-content-wrapper",
+      "selCodeContentElement": "pre.code-pane",
+      "selCodeCopyButton": "button.icon-btn",
+      "cleanRules": [
+        {
+          "selector": "[class*=\"thinking\"]",
+          "enabled": true,
+          "label": "class 含 thinking"
+        },
+        {
+          "selector": "[class*=\"reasoning\"]",
+          "enabled": true,
+          "label": "class 含 reasoning"
+        },
+        {
+          "selector": "[class*=\"probe\"]",
+          "enabled": true,
+          "label": "class 含 probe"
+        },
+        {
+          "selector": "[class*=\"deepseek-reason\"]",
+          "enabled": true,
+          "label": "class 含 deepseek-reason"
+        },
+        {
+          "selector": "[class*=\"top\"]",
+          "enabled": true,
+          "label": "class 含 top"
+        },
+        {
+          "selector": "[class*=\"button-mask\"]",
+          "enabled": true,
+          "label": "class 含 button-mask"
+        },
+        {
+          "selector": "details",
+          "enabled": true,
+          "label": "折叠块 details"
+        },
+        {
+          "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+          "enabled": true,
+          "label": "按钮/操作类元素"
+        },
+        {
+          "selector": "div.markdown-body",
+          "enabled": false,
+          "label": ""
+        },
+        {
+          "selector": "div.process-group__title",
+          "enabled": true,
+          "label": ""
+        },
+        {
+          "selector": "div.task-process__fold-inner",
+          "enabled": true,
+          "label": ""
+        }
+      ],
       "textCleanRules": [],
       "codeTrimStart": 0,
       "codeTrimEnd": 0,
       "sendBtnBusyFingerprints": [
-        "DIV||enter is-main-chat searching|DIV|0|||"
+        "C2:SPAN|BUTTON[send-button.send-button--stop.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:停止生成][ic:]",
+        "C2:SPAN|BUTTON|BUTTON[send-button.send-button--stop.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:停止生成][ic:]"
       ],
       "sendBtnIdleFingerprints": [
-        "DIV||enter is-main-chat|DIV|0|||"
+        "C2:SPAN|BUTTON[send-button.send-button--disabled.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:发送][ic:pathm15.354 2.61.024.026.227]",
+        "C2:SPAN|BUTTON|BUTTON[send-button.send-button--disabled.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:发送][ic:pathm15.354 2.61.024.026.227]"
       ],
       "sendBtnSendableFingerprints": [
-        "DIV||enter is-main-chat m-three-row|DIV|0|||"
+        "C2:SPAN|BUTTON[send-button.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:发送][ic:pathm15.354 2.61.024.026.227]",
+        "C2:SPAN|BUTTON|BUTTON[send-button.el-tooltip__trigger.el-tooltip__trigger][][d:0][ad:][al:发送][ic:pathm15.354 2.61.024.026.227]"
       ],
       "sendDebounceDelay": 1000,
       "copyInterceptTimeout": 800,
@@ -104,7 +190,7 @@
       "watchdogQuietMs": 500,
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
-      "fpVersion": 2
+      "fpVersion": 3
     },
     "https://chat.deepseek.com/": {
       "apiUrl": "http://127.0.0.1:9966/agent-exec",
@@ -115,22 +201,12 @@
       "selAnswerItem": "div.ds-markdown.ds-assistant-message-main-content",
       "selCodeContentElement": "div.md-code-block",
       "selCodeCopyButton": ".ds-button:has(path[d^=\"M6.14929\"])",
-      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,ds-button__background,md-code-block-banner-wrap",
-      "cleanRemoveButtonLike": true,
-      "cleanRemovePre": false,
       "textCleanRules": [],
       "codeTrimStart": 0,
       "codeTrimEnd": 0,
-      "sendBtnBusyFingerprints": [
-        "DIV|--dsl-button-height: 34px;|ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--m ds-button--icon-relative-m ds-button--disabled _52c986b bd74640a|DIV|0|||pathM34,18 C34,9.163444 26.8",
-        "DIV|--dsl-button-height: 34px;|ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--m ds-button--icon-relative-m _52c986b|DIV|0|||pathM2 4.88C2 3.68009 2 3.08"
-      ],
-      "sendBtnIdleFingerprints": [
-        "DIV|--dsl-button-height: 34px;|ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--m ds-button--icon-relative-m ds-button--disabled _52c986b bd74640a|DIV|0|||pathM8.3125 0.980206C8.66767"
-      ],
-      "sendBtnSendableFingerprints": [
-        "DIV|--dsl-button-height: 34px;|ds-button ds-button--primary ds-button--filled ds-button--circle ds-button--m ds-button--icon-relative-m _52c986b|DIV|0|||pathM8.3125 0.980206C8.66767"
-      ],
+      "sendBtnBusyFingerprints": [],
+      "sendBtnIdleFingerprints": [],
+      "sendBtnSendableFingerprints": [],
       "sendDebounceDelay": 1000,
       "copyInterceptTimeout": 800,
       "verifyMode": "double",
@@ -146,7 +222,49 @@
       "watchdogQuietMs": 500,
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
-      "fpVersion": 2
+      "fpVersion": 3,
+      "cleanRules": [
+        {
+          "selector": "[class*=\"thinking\"]",
+          "enabled": true,
+          "label": "class 含 thinking"
+        },
+        {
+          "selector": "[class*=\"reasoning\"]",
+          "enabled": true,
+          "label": "class 含 reasoning"
+        },
+        {
+          "selector": "[class*=\"probe\"]",
+          "enabled": true,
+          "label": "class 含 probe"
+        },
+        {
+          "selector": "[class*=\"deepseek-reason\"]",
+          "enabled": true,
+          "label": "class 含 deepseek-reason"
+        },
+        {
+          "selector": "[class*=\"ds-button__background\"]",
+          "enabled": true,
+          "label": "class 含 ds-button__background"
+        },
+        {
+          "selector": "[class*=\"md-code-block-banner-wrap\"]",
+          "enabled": true,
+          "label": "class 含 md-code-block-banner-wrap"
+        },
+        {
+          "selector": "details",
+          "enabled": true,
+          "label": "折叠块 details"
+        },
+        {
+          "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+          "enabled": true,
+          "label": "按钮/操作类元素"
+        }
+      ]
     },
     "https://www.kimi.com/": {
       "apiUrl": "http://127.0.0.1:9966/agent-exec",
@@ -161,9 +279,6 @@
       "autoSendTogglePos": "right",
       "autoSendMode": "click",
       "selAnswerItem": ".answer",
-      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason",
-      "cleanRemoveButtonLike": true,
-      "cleanRemovePre": true,
       "textCleanRules": [],
       "selCodeContentElement": "",
       "sendBtnSendableFingerprints": [],
@@ -181,7 +296,39 @@
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
       "watchdogQuietMs": 0,
-      "fpVersion": 2
+      "fpVersion": 3,
+      "cleanRules": [
+        {
+          "selector": "[class*=\"thinking\"]",
+          "enabled": true,
+          "label": "class 含 thinking"
+        },
+        {
+          "selector": "[class*=\"reasoning\"]",
+          "enabled": true,
+          "label": "class 含 reasoning"
+        },
+        {
+          "selector": "[class*=\"probe\"]",
+          "enabled": true,
+          "label": "class 含 probe"
+        },
+        {
+          "selector": "[class*=\"deepseek-reason\"]",
+          "enabled": true,
+          "label": "class 含 deepseek-reason"
+        },
+        {
+          "selector": "details",
+          "enabled": true,
+          "label": "折叠块 details"
+        },
+        {
+          "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+          "enabled": true,
+          "label": "按钮/操作类元素"
+        }
+      ]
     },
     "https://chat.qwen.ai/": {
       "apiUrl": "http://127.0.0.1:9966/agent-exec",
@@ -192,9 +339,6 @@
       "selAnswerItem": "div.qwen-markdown",
       "selCodeContentElement": "",
       "selCodeCopyButton": "div.qwen-markdown-code-header-wrapper.qwen-markdown-code-header-wrapper-sticky:nth-child(1) > div.qwen-markdown-code-header > div.qwen-markdown-code-header-actions:nth-child(2) > div.qwen-markdown-code-header-action-item:nth-child(1) > span.anticon",
-      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,margin-view-overlays,focused,qwen-markdown-code-header",
-      "cleanRemoveButtonLike": true,
-      "cleanRemovePre": true,
       "textCleanRules": [
         {
           "find": "\\u00a0",
@@ -224,7 +368,54 @@
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
       "watchdogQuietMs": 0,
-      "fpVersion": 2
+      "fpVersion": 3,
+      "cleanRules": [
+        {
+          "selector": "[class*=\"thinking\"]",
+          "enabled": true,
+          "label": "class 含 thinking"
+        },
+        {
+          "selector": "[class*=\"reasoning\"]",
+          "enabled": true,
+          "label": "class 含 reasoning"
+        },
+        {
+          "selector": "[class*=\"probe\"]",
+          "enabled": true,
+          "label": "class 含 probe"
+        },
+        {
+          "selector": "[class*=\"deepseek-reason\"]",
+          "enabled": true,
+          "label": "class 含 deepseek-reason"
+        },
+        {
+          "selector": "[class*=\"margin-view-overlays\"]",
+          "enabled": true,
+          "label": "class 含 margin-view-overlays"
+        },
+        {
+          "selector": "[class*=\"focused\"]",
+          "enabled": true,
+          "label": "class 含 focused"
+        },
+        {
+          "selector": "[class*=\"qwen-markdown-code-header\"]",
+          "enabled": true,
+          "label": "class 含 qwen-markdown-code-header"
+        },
+        {
+          "selector": "details",
+          "enabled": true,
+          "label": "折叠块 details"
+        },
+        {
+          "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+          "enabled": true,
+          "label": "按钮/操作类元素"
+        }
+      ]
     },
     "https://original.chatglm.cn/": {
       "apiUrl": "http://127.0.0.1:9966/agent-exec",
@@ -235,9 +426,6 @@
       "selAnswerItem": "div.panel > div.flex.flex-x-between.flex-y-start > div.answer-content.flex1:nth-child(2) > div.code-box.flex1:nth-child(2) > div.answer-content-wrap",
       "selCodeContentElement": "pre.hljs",
       "selCodeCopyButton": "div.copy-button",
-      "cleanIgnoreClassKeywords": "thinking,reasoning,probe,deepseek-reason,top,button-mask,flex,flex-center",
-      "cleanRemoveButtonLike": true,
-      "cleanRemovePre": true,
       "textCleanRules": [
         {
           "find": "\\u00A0",
@@ -263,15 +451,9 @@
       ],
       "codeTrimStart": 0,
       "codeTrimEnd": 0,
-      "sendBtnBusyFingerprints": [
-        "DIV||enter is-main-chat searching|DIV|0|||"
-      ],
-      "sendBtnIdleFingerprints": [
-        "DIV||enter is-main-chat|DIV|0|||"
-      ],
-      "sendBtnSendableFingerprints": [
-        "DIV||enter is-main-chat m-three-row|DIV|0|||"
-      ],
+      "sendBtnBusyFingerprints": [],
+      "sendBtnIdleFingerprints": [],
+      "sendBtnSendableFingerprints": [],
       "sendDebounceDelay": 1000,
       "copyInterceptTimeout": 800,
       "verifyMode": "double",
@@ -280,14 +462,66 @@
       "waitDelayAfterDone": 1000,
       "showAutoSendToggle": true,
       "autoSendTogglePos": "top",
-      "autoSendMode": "enter",
+      "autoSendMode": "none",
       "memoryInjectFrequency": 2,
       "showWatchdog": true,
       "watchdogMsg": "[agent] 唤醒并二次确认,未在此次回答内检测到指令,任务是否已完成?要停止唤醒,请回复【double_check】.",
       "watchdogQuietMs": 500,
       "memoryInjectTimeout": 3000,
       "allowAnswerShrink": false,
-      "fpVersion": 2
+      "fpVersion": 3,
+      "cleanRules": [
+        {
+          "selector": "[class*=\"thinking\"]",
+          "enabled": true,
+          "label": "class 含 thinking"
+        },
+        {
+          "selector": "[class*=\"reasoning\"]",
+          "enabled": true,
+          "label": "class 含 reasoning"
+        },
+        {
+          "selector": "[class*=\"probe\"]",
+          "enabled": true,
+          "label": "class 含 probe"
+        },
+        {
+          "selector": "[class*=\"deepseek-reason\"]",
+          "enabled": true,
+          "label": "class 含 deepseek-reason"
+        },
+        {
+          "selector": "[class*=\"top\"]",
+          "enabled": true,
+          "label": "class 含 top"
+        },
+        {
+          "selector": "[class*=\"button-mask\"]",
+          "enabled": true,
+          "label": "class 含 button-mask"
+        },
+        {
+          "selector": "[class*=\"flex\"]",
+          "enabled": true,
+          "label": "class 含 flex"
+        },
+        {
+          "selector": "[class*=\"flex-center\"]",
+          "enabled": true,
+          "label": "class 含 flex-center"
+        },
+        {
+          "selector": "details",
+          "enabled": true,
+          "label": "折叠块 details"
+        },
+        {
+          "selector": "button, [class*=\"copy\"], [class*=\"operate\"], [class*=\"action\"], [class*=\"toolbar\"]",
+          "enabled": true,
+          "label": "按钮/操作类元素"
+        }
+      ]
     }
   }
 }
