@@ -1,37 +1,32 @@
 // ==UserScript==
-// @name         PokerAgent
-// @namespace    http://tampermonkey.net/
-// @version      67
-// @author       LMaxRouterCN
-// @description  PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
-// @match        *://*/*
-// @grant        GM_registerMenuCommand
-// @grant        GM_unregisterMenuCommand
-// @grant        GM_xmlhttpRequest
-// @grant        GM_getValue
-// @grant        GM_setValue
-// @grant        GM_addStyle
-// @grant        GM_addValueChangeListener
-// @run-at       document-start
+// @name PokerAgent
+// @namespace http://tampermonkey.net/
+// @version 68
+// @author LMaxRouterCN
+// @description PokerAgent的浏览器端核心脚本，提供元素选择、配置管理、调试日志等功能，支持多站点独立配置和自动发送功能。
+// @match *://*/*
+// @grant GM_registerMenuCommand
+// @grant GM_unregisterMenuCommand
+// @grant GM_xmlhttpRequest
+// @grant GM_getValue
+// @grant GM_setValue
+// @grant GM_addStyle
+// @grant GM_addValueChangeListener
+// @run-at document-start
 // 【新增】@run-at document-start：最早时机注入，抢在页面bundle缓存任何API引用之前完成补丁安装
-// @connect      localhost
-// @connect      127.0.0.1
+// @connect localhost
+// @connect 127.0.0.1
 // ==/UserScript==
-
 //UI风格:黑灰白黄红橙绿,主黑金配色
-
 (function () {
     'use strict';
-
+    // 【新增·文档能力门】Agent 的全部功能链(配置面板/元素拾取/聊天容器观察/输入框定位/浮窗)都建立在 HTML 文档之上。XML 文档实例(SVG/XHTML/RSS 等，以 iframe/embed 形式嵌入页面时同样被 @match *://*/* 命中注入)从能力上无法承载任何功能，却会注册菜单项、安装剪贴板钩子、起配置长轮询、挂容器等待观察器——纯空转；且菜单回调在无 <body> 的 XML 文档里必炸(appendChild 读 null；innerHTML 走严格 XML 解析器，拒绝面板模板里的裸属性)。判据取文档类型而非框架位置(top!==self/@noframes)：iframe 内的 HTML 聊天界面完整保留。contentType 空值时放行(fail-open)：空值只可能出现在异常环境，此时维持旧行为，优先保证主页面永不因误判而失效
+    if (document.contentType && document.contentType !== 'text/html') return;
     /* ================================================================
      * 1. 存储与配置
      * ================================================================ */
-
-    // 【指纹V3】指纹公式版本号：指纹生成算法换代时递增。_migrateStore 检测到配置内版本号
-    // 与此不一致即清空存量指纹数组——旧公式产出的字符串在新公式下永不命中（哑弹），
-    // 留着会让 _waitForLLMFinish 立即误判"脱离忙碌态"提前放行。必须定义在 SITE_DEFAULTS 之前
+    // 【指纹V3】指纹公式版本号：指纹生成算法换代时递增。_migrateStore 检测到配置内版本号与此不一致即清空存量指纹数组——旧公式产出的字符串在新公式下永不命中（哑弹），留着会让 _waitForLLMFinish 立即误判"脱离忙碌态"提前放行。必须定义在 SITE_DEFAULTS 之前
     const FINGERPRINT_VERSION = 3;
-
     const SITE_DEFAULTS = {
         apiUrl: 'http://127.0.0.1:9966/agent-exec',
         selChatContainer: '',
@@ -41,11 +36,7 @@
         selAnswerItem: '.answer',
         selCodeContentElement: '',
         selCodeCopyButton: '',
-        // 【清理V2·规则化】旧三件套(cleanIgnoreClassKeywords子串关键词/cleanRemoveButtonLike/
-        // cleanRemovePre)退役,收敛为统一清理规则列表:每条规则=回答元素克隆树上的CSS选择器,
-        // 命中即移除,执行顺序=数组顺序。可选keepIfTextContains:克隆全文含该串时整条跳过——
-        // 机制保留,但默认集与迁移路径均不再产出带保护标记的规则。子串关键词的误杀面
-        // (flex/top命中一切同名片段)由精确选择器取代,方向反转:全部语义class齐备才命中(宁漏勿错杀)。
+        // 【清理V2·规则化】旧三件套(cleanIgnoreClassKeywords子串关键词/cleanRemoveButtonLike/cleanRemovePre)退役,收敛为统一清理规则列表:每条规则=回答元素克隆树上的CSS选择器,命中即移除,执行顺序=数组顺序。可选keepIfTextContains:克隆全文含该串时整条跳过——机制保留,但默认集与迁移路径均不再产出带保护标记的规则。子串关键词的误杀面(flex/top命中一切同名片段)由精确选择器取代,方向反转:全部语义class齐备才命中(宁漏勿错杀)。
         // 注意:本数组被DEFAULTS/新装store浅拷贝共享,所有写路径必须整体替换数组,禁止就地push
         cleanRules: [
             { selector: '[class*="thinking"]', enabled: true, label: 'class 含 thinking' },
@@ -85,25 +76,20 @@
         fpVersion: FINGERPRINT_VERSION
         // 【指纹V2】默认版本随 SITE_DEFAULTS 分发：面板保存走 {...SITE_DEFAULTS} 展开构造 siteData，若缺此字段，保存动作会把迁移写入的版本号抹掉 → 下次加载重复清空 → 用户重校的指纹被面板保存回滚。此处是迁移闭环的关键一环，不可省
     };
-
     const DEFAULTS = {
         whitelist: ['https://chatglm.cn/'],
         debugMode: false,
         ...SITE_DEFAULTS
     };
-
     const STORE_KEY = 'low_cost_agent_config_v4';
-
-    let _storeCache = null;        // 【新增·改动12】存储内存缓存：热路径(每mutation/每log一次cfgLoad)免GM读+迁移+三层合并
-    let _storeCacheDirty = true;   // 【新增·改动12】写时失效：本页写同步更新缓存，他页写由值变更监听置脏
-
+    let _storeCache = null; // 【新增·改动12】存储内存缓存：热路径(每mutation/每log一次cfgLoad)免GM读+迁移+三层合并
+    let _storeCacheDirty = true; // 【新增·改动12】写时失效：本页写同步更新缓存，他页写由值变更监听置脏
     // 【新增·改动12】跨标签页配置同步(事件驱动)：他页保存时置脏本地缓存，下次读取重载
     if (typeof GM_addValueChangeListener === 'function') {
         GM_addValueChangeListener(STORE_KEY, (key, oldVal, newVal, remote) => {
             if (remote) _storeCacheDirty = true;
         });
     }
-
     function _loadStore() {
         // 【改·改动12】缓存命中短路：未置脏直接复用；迁移(_migrateStore)只随失效执行，不再每读一遍
         if (_storeCache && !_storeCacheDirty) return _storeCache;
@@ -129,13 +115,11 @@
         _storeCacheDirty = false;
         return store;
     }
-
     function _saveStore(store) {
         GM_setValue(STORE_KEY, store);
-        _storeCache = store;   // 【新增·改动12】写穿缓存：同引用同步，写后读一致
+        _storeCache = store; // 【新增·改动12】写穿缓存：同引用同步，写后读一致
         _storeCacheDirty = false;
     }
-
     function _migrateStore(store) {
         const clearOld = (cfg) => {
             if (cfg.sendBtnIdleFingerprint !== undefined && cfg.sendBtnIdleFingerprint !== '') {
@@ -234,19 +218,16 @@
         // 【指纹V2·防御】老格式顶层字段被搬进 defaults 时绕过了 clearOld（既有边角）：顶层遗留的 v1 指纹会带病入库。统一让三条迁移出口都过 clearOld，顺带补齐此漏洞
         return newStore;
     }
-
     function _matchSite() {
         const store = _loadStore();
         return store.whitelist.find(p => location.href.startsWith(p)) || null;
     }
-
     function _getConfigSource() {
         const store = _loadStore();
         const site = _matchSite();
         if (site && store.perSite && store.perSite[site]) return site;
         return 'defaults';
     }
-
     function cfgLoad() {
         const store = _loadStore();
         const site = _matchSite();
@@ -258,7 +239,6 @@
         return merged;
     }
     // 【删·改动17】cfgSave() 整函数删除：全项目零调用点（已核实）
-
     function cfgSaveRuntime(partial, sourceOverride) {
         const store = _loadStore();
         // 【修复R5】可选显式写入目标：面板发起的写操作（校准指纹）必须落进"面板正在编辑的配置"，
@@ -275,18 +255,14 @@
         }
         _saveStore(store);
     }
-
     const isWhitelisted = () => cfgLoad().whitelist.some(p => location.href.startsWith(p));
-
     /* ================================================================
      * 1.5 启用状态管理
      * ================================================================ */
-
     const ENABLE_MODE_KEY = 'pokeragent_enable_mode';
     const PAGE_SESSION_KEY = '__PokerAgent_PageEnabled__';
     let _sessionEnabled = false;
     let _pollConfigActive = false;
-
     function _getEnableState() {
         if (_sessionEnabled) return 'session';
         if (sessionStorage.getItem(PAGE_SESSION_KEY) === '1') return 'page';
@@ -294,45 +270,57 @@
         if (globalMode === 'always') return 'always';
         return 'disabled';
     }
-
     function _setEnableState(state) {
         _sessionEnabled = false;
         GM_setValue(ENABLE_MODE_KEY, 'disabled');
         sessionStorage.removeItem(PAGE_SESSION_KEY);
         switch (state) {
-            case 'always': GM_setValue(ENABLE_MODE_KEY, 'always'); break;
-            case 'session': _sessionEnabled = true; break;
-            case 'page': sessionStorage.setItem(PAGE_SESSION_KEY, '1'); break;
+            case 'always':
+                GM_setValue(ENABLE_MODE_KEY, 'always');
+                break;
+            case 'session':
+                _sessionEnabled = true;
+                break;
+            case 'page':
+                sessionStorage.setItem(PAGE_SESSION_KEY, '1');
+                break;
         }
     }
-
     const ENABLE_LABELS = { disabled: '不启用', always: '默认启用', session: '此次会话启用', page: '当前页面启用' };
-
     function _stopAgent() {
-        _initToken++;      // 【新增·改动2】作废所有在途初始化与重试（原逻辑拦不住挂起中的initAgent苏醒）
-        ++_sessionEpoch;   // 【新增·修复J】停止也推进会话代际：在途扫描苏醒后被守卫丢弃（防僵尸入列+派发）。
+        _initToken++;
+        // 【新增·改动2】作废所有在途初始化与重试（原逻辑拦不住挂起中的initAgent苏醒）
+        ++_sessionEpoch;
+        // 【新增·修复J】停止也推进会话代际：在途扫描苏醒后被守卫丢弃（防僵尸入列+派发）。
         // 认领：改动11的🪦守卫注释写着"停止/重初始化"，但stop路径从未推进epoch——守卫对stop一直是死代码，我在v45/v46两轮复审都没发现，此行补上闭环
         if (_containerWaitStop) {
             _containerWaitStop();
             _containerWaitStop = null;
-        }                  // 【新增·修复E】停止时清理容器等待观察器
+        }
+        // 【新增·修复E】停止时清理容器等待观察器
         _pollConfigActive = false;
         // 【删·改动2】原 _pollTimer clearInterval 死代码
         if (_domObserver) {
             _domObserver.disconnect();
             _domObserver = null;
         }
-        _scanPending = false;  // 【改·修复J】勿重置_scanRunning：旧泵在途会自然排空，强行清零会放出第二泵重现并发
+        _scanPending = false;
+        // 【改·修复J】勿重置_scanRunning：旧泵在途会自然排空，强行清零会放出第二泵重现并发
         _tasksFinished = false;
         _destroyAutoSendToggle();
-        _destroyWatchdogObserver();  // 【新增·看门狗解耦】回收指纹观察器（在途判定链由epoch守卫自弃）
+        _destroyWatchdogObserver();
+        // 【新增·看门狗解耦】回收指纹观察器（在途判定链由epoch守卫自弃）
         _isProcessing = false;
-        _finalSendInProgress = false;  // 【新增·修复M·自决】停止时释放收口互斥：防止挂在_waitForLLMFinish硬等中的旧收口器把新会话的收口永久锁死
+        _finalSendInProgress = false;
+        // 【新增·修复M·自决】停止时释放收口互斥：防止挂在_waitForLLMFinish硬等中的旧收口器把新会话的收口永久锁死
         _cmdQueue = [];
-        _taskList = [];                // 【新增·看门狗/tick】状态全复位
+        _taskList = [];
+        // 【新增·看门狗/tick】状态全复位
         _resetWatchdogState({ full: true, resetTick: true });
         if (_sseEventSource) {
-            try { _sseEventSource.abort(); } catch (e) { }
+            try {
+                _sseEventSource.abort();
+            } catch (e) { }
             _sseEventSource = null;
         }
         // 【新增·修复】停止时取消在途重连计划并归零预算（防僵尸定时器唤醒后重连死会话）
@@ -343,11 +331,13 @@
         _sseRetryCount = 0;
         log('INFO', '⏹ Agent 已停止');
     }
-
     let _enableMenuIds = [];
-
     function _registerEnableMenus() {
-        _enableMenuIds.forEach(id => { try { GM_unregisterMenuCommand(id); } catch (e) { } });
+        _enableMenuIds.forEach(id => {
+            try {
+                GM_unregisterMenuCommand(id);
+            } catch (e) { }
+        });
         _enableMenuIds = [];
         const current = _getEnableState();
         const modes = ['disabled', 'always', 'session', 'page'];
@@ -357,7 +347,6 @@
             _enableMenuIds.push(id);
         });
     }
-
     function _switchEnableState(mode) {
         const current = _getEnableState();
         if (current === mode) return;
@@ -367,35 +356,49 @@
             _stopAgent();
             if (_debugPanel) _debugPanel.style.display = 'none';
         } else {
-            if (!isWhitelisted()) {   // 【修复R20】热启动同样受白名单约束
+            if (!isWhitelisted()) {
+                // 【修复R20】热启动同样受白名单约束
                 log('WARN', '当前站点不在白名单，Agent 不启动（可在配置面板添加后自动生效）');
             } else {
-                if (cfgLoad().debugMode) showDebug();
-                initAgent().catch(e => { log('ERR', `热启动异常: ${e.message}`); console.error('[Agent] initAgent failed:', e); });
+                // 【修复】热启动经 body 就绪执行器收口：loading 期点启用时，initAgent 内的
+                // 浮窗挂载(_initAutoSendToggle→body.appendChild)会 TypeError，异常被 .catch 吞掉后
+                // Agent 静默不启动且无重试路径。推迟到 DOMContentLoaded，与正式启动入口(start)同语义。
+                // 白名单判定留在守卫外：非白名单即时告警，不做无意义推迟
+                _runWhenBodyReady(() => {
+                    if (cfgLoad().debugMode) showDebug();
+                    initAgent().catch(e => { log('ERR', `热启动异常: ${e.message}`); console.error('[Agent] initAgent failed:', e); });
+                });
             }
         }
         _registerEnableMenus();
     }
-
     /* ================================================================
      * 2. 样式注入
      * ================================================================ */
-
+    /* 【新增】body就绪执行器：菜单回调在 document-start 注入下可能先于 <body> 触发(loading 期)。
+     * 有 body 立即执行；loading 期挂 DOMContentLoaded 推迟一次；加载完成仍无 body 属异常文档，报错放弃。
+     * 与启动入口(start)的 readyState 处理同语义，所有需要挂载 UI 的菜单入口经此收口。
+     * 推迟期间重复调用会各自挂监听、就绪后重入多次——目标函数需自身幂等(现有调用点均满足)。
+     * 函数声明提升，1.5 节(_switchEnableState)的调用无顺序问题 */
+    function _runWhenBodyReady(fn) {
+        if (document.body) { fn(); return; }
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', fn, { once: true });
+        } else {
+            log('ERR', '当前文档无 <body>，UI 无法挂载');
+        }
+    }
     // 【修复R14】样式注入收敛:约15KB CSS 此前在 document-start 无条件注入 @match 命中的全互联网页面,
     // 而 CSS 全部以 #agent-*/.ag-* 为前缀、不触碰页面内容,99.9% 的页面永远用不到。改为按需注入:
     // 启用+白名单的页面随启动注入;面板/调试台/浮窗等 UI 门面打开时兜底注入(幂等哨兵防重复堆积)
     let _stylesInjected = false;
-
     function _ensureStyles() {
         if (_stylesInjected) return;
         _stylesInjected = true;
         GM_addStyle(`
 #agent-panel{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);width:min(540px,92vw);max-height:82vh;overflow-y:auto;background:#0a0a0a;color:#d4d4d4;border:1px solid #2a2a2a;border-radius:0;box-shadow:0 24px 80px rgba(0,0,0,.55);z-index:2147483647;font:14px/1.5 system-ui,sans-serif}
-
-/* 【新增】全UI面板钉死左对齐：text-align 是继承属性，宿主站点若在 body 上声明 text-align:center 之类，
-面板内所有未显式声明的文本都会被居中渗透。此处按 id 兜底，具体子规则(如 #agent-debug-foot 右对齐)在样式表后面覆盖 */
+/* 【新增】全UI面板钉死左对齐：text-align 是继承属性，宿主站点若在 body 上声明 text-align:center 之类， 面板内所有未显式声明的文本都会被居中渗透。此处按 id 兜底，具体子规则(如 #agent-debug-foot 右对齐)在样式表后面覆盖 */
 #agent-panel,#agent-debug,#agent-auto-send-toggle,#ag-calibrate-bar,#ag-calibrate-cards,#ag-test-pop,#agent-pick-bar,#agent-pick-tip,#ag-level-panel{text-align:left}
-
 #agent-panel *{box-sizing:border-box;margin:0;padding:0}
 #agent-panel-head{display:flex;align-items:center;justify-content:space-between;padding:14px 20px;border-bottom:1px solid #2a2a2a}
 #agent-panel-head b{font-size:15px;color:#facc15}
@@ -552,38 +555,42 @@
 /* 【新增】三个发送模式贴右，紧邻滑轨拇指 */
 `);
     }
-
     /* ================================================================
      * 3. 调试日志系统
      * ================================================================ */
-
     let _debugPanel = null;
     let _debugBody = null;
-
     function initDebugUI() {
         _ensureStyles();
         if (_debugPanel) return;
-        _debugPanel = document.createElement('div');
-        _debugPanel.id = 'agent-debug';
-        _debugPanel.innerHTML = `<div id="agent-debug-head"><span>🕵️ Agent 调试台</span><button class="ag-dbg-btn" id="ag-dbg-close">隐藏</button></div><div id="agent-debug-body"></div><div id="agent-debug-foot"><button class="ag-dbg-btn" id="ag-dbg-clear">清空日志</button></div><div id="agent-debug-grip"></div>`;
-        document.body.appendChild(_debugPanel);
+        // 【修复·僵尸节点】先构建局部节点、挂载成功后才落模块变量：原写法先赋值 _debugPanel
+        // 再 appendChild，挂载异常时残留游离僵尸节点，之后 showDebug 对僵尸设 display 永久无效，
+        // 调试台隐身直到刷新
+        const panel = document.createElement('div');
+        panel.id = 'agent-debug';
+        panel.innerHTML = `<div id="agent-debug-head"><span>🕵️ Agent 调试台</span><button class="ag-dbg-btn" id="ag-dbg-close">隐藏</button></div><div id="agent-debug-body"></div><div id="agent-debug-foot"><button class="ag-dbg-btn" id="ag-dbg-clear">清空日志</button></div><div id="agent-debug-grip"></div>`;
+        document.body.appendChild(panel);
+        _debugPanel = panel;
         _debugBody = _debugPanel.querySelector('#agent-debug-body');
         _debugPanel.querySelector('#ag-dbg-close').onclick = () => _debugPanel.style.display = 'none';
         _debugPanel.querySelector('#ag-dbg-clear').onclick = () => _debugBody.innerHTML = '';
-        _makeDraggable(_debugPanel, _debugPanel.querySelector('#agent-debug-head'));    // 【新增】头部拖动移位（头部按钮已被 _makeDraggable 内部排除）
-        _makeResizable(_debugPanel, _debugPanel.querySelector('#agent-debug-grip'));    // 【新增】右下角把手缩放
+        _makeDraggable(_debugPanel, _debugPanel.querySelector('#agent-debug-head'));
+        // 【新增】头部拖动移位（头部按钮已被 _makeDraggable 内部排除）
+        _makeResizable(_debugPanel, _debugPanel.querySelector('#agent-debug-grip'));
+        // 【新增】右下角把手缩放
     }
-
     function showDebug() {
-        if (!_debugPanel) initDebugUI();
-        _debugPanel.style.display = 'flex';
+        // 【修复】热启动(启用菜单)在 loading 期可触发：经 body 就绪执行器推迟，
+        // initDebugUI 的挂载与 display 设置都在就绪回调内完成
+        _runWhenBodyReady(() => {
+            if (!_debugPanel) initDebugUI();
+            _debugPanel.style.display = 'flex';
+        });
     }
-
     function _truncate(str, maxDisplay = 200, keepLen = 100) {
         str = String(str);
         return str.length > maxDisplay ? str.substring(0, keepLen) + `... (共 ${str.length} 字符)` : str;
     }
-
     function log(type, msg) {
         const c = cfgLoad();
         console.log(`[Agent-${type}] ${msg}`);
@@ -597,17 +604,13 @@
         _debugBody.appendChild(div);
         _debugBody.scrollTop = _debugBody.scrollHeight;
     }
-
     /* ================================================================
      * 4. 元素选择器
      * ================================================================ */
-
     const PICKER_IDS = new Set([
-        'agent-pick-dim', 'agent-pick-hl', 'agent-pick-lock-hl', 'agent-pick-tip',
-        'agent-pick-bar', 'agent-panel', 'agent-debug', 'agent-auto-send-toggle',
-        'ag-level-panel', 'ag-calibrate-bar'
+        'agent-pick-dim', 'agent-pick-hl', 'agent-pick-lock-hl', 'agent-pick-tip', 'agent-pick-bar',
+        'agent-panel', 'agent-debug', 'agent-auto-send-toggle', 'ag-level-panel', 'ag-calibrate-bar'
     ]);
-
     let _pickActive = false, _pickType = '';
     let _pickHL, _pickTip, _pickBar, _pickDim;
     let _pickLockHL = null;
@@ -615,18 +618,10 @@
     let _pickedEl = null;
     let _domStack = [];
     let _levelPanel = null;
-
     const TYPE_LABEL = {
-        chat: '聊天记录容器',
-        input: '输入框',
-        send: '发送按钮',
-        'send-container': '发送按钮容器',
-        answer: 'AI回答元素',
-        'clean-rule': '清理目标元素(回答内)',
-        'code-content': '代码内容元素',
-        'code-copy-button': '代码复制按钮'
+        chat: '聊天记录容器', input: '输入框', send: '发送按钮', 'send-container': '发送按钮容器',
+        answer: 'AI回答元素', 'clean-rule': '清理目标元素(回答内)', 'code-content': '代码内容元素', 'code-copy-button': '代码复制按钮'
     };
-
     /* 【scope模式】类型→运行时坐标系映射（单一定义，拾取预览与确认落盘共用）：
      * code-content 运行时在"最后一个回答元素"内查询 → scope 选择器 = selAnswerItem；
      * code-copy-button 运行时 _findCopyButton 首查在"代码块"内 → scope 选择器 = selCodeContentElement。
@@ -637,7 +632,6 @@
         // 【清理V2】清理规则拾取:坐标系=回答元素,生成的选择器只在回答内部语义下要求命中
         'clean-rule': { key: 'selAnswerItem', label: 'AI回答元素' }
     };
-
     /* 【scope模式】拾取预览辅助：按类型解析目标的运行时作用域元素。
      * 弱语义（任何缺失静默返回 null，调用方回退全局预览）——与 _confirmSelection 的
      * 强语义（缺失报错拒绝）刻意分离：预览失败只是显示降级，落盘失败必须是硬错误 */
@@ -647,27 +641,29 @@
         const scopeSel = cfgLoad()[def.key];
         if (!scopeSel) return null;
         let s = null;
-        try { s = el.closest(scopeSel); } catch (_) { return null; }
+        try {
+            s = el.closest(scopeSel);
+        } catch (_) {
+            return null;
+        }
         return (s && s !== el && s.contains(el)) ? s : null;
     }
-
     function _isPureHashClass(c) {
         if (/^[a-f0-9]{5,}$/i.test(c)) return true;
         if (/^(css|sc|emotion|styled)-[a-z0-9]{4,}$/i.test(c)) return true;
         return false;
     }
-
     function _stripClassHash(c) {
         return c.replace(/[_-][a-f0-9]{5,8}$/i, '');
     }
-
     function genSelector(el, scopeEl) {
         if (!el || el === document.body || el === document.documentElement) return '';
         // 【scope模式】第二参数可选：传入且严格包含 el 时启用相对模式。
         // 坐标基准 document → scopeEl；唯一性"全文档唯一" → "scope内命中且包含目标"。
         // 无效 scope（不包含/等于自身）静默回退全局模式——调用方前置校验保证正常路径不触达
         const scoped = !!(scopeEl && scopeEl.contains(el) && scopeEl !== el);
-        const Q = scoped ? scopeEl : document;   // 查询基准：相对模式以 scope 为根，全局模式维持 document
+        const Q = scoped ? scopeEl : document;
+        // 查询基准：相对模式以 scope 为根，全局模式维持 document
         // 【scope模式】唯一性判据单出口（原五处散落的 document.querySelectorAll(sel).length===1 收敛于此）：
         // 全局模式：恰好命中 1 个（旧语义分毫不变）
         // scope模式：命中≥1 且目标在命中集合内——一个回答含多个代码块天经地义，
@@ -677,7 +673,9 @@
                 const hits = Q.querySelectorAll(sel);
                 if (hits.length === 0) return false;
                 return scoped ? [...hits].includes(el) : hits.length === 1;
-            } catch (_) { return false; }
+            } catch (_) {
+                return false;
+            }
         };
         // id/data-*/role 捷径：全局模式原样保留；scope模式跳过——
         // 回答内流式元素的 id 多为框架生成值（数字/哈希），比 nth-child 更脆，
@@ -746,7 +744,6 @@
         // 绝不会是"跨回答绝对路径"，此兜底的风险面已收窄
         return sel;
     }
-
     function pickerEnter(type) {
         _pickActive = true;
         _pickType = type;
@@ -777,7 +774,6 @@
         document.addEventListener('scroll', _syncHighlightPositions, true);
         window.addEventListener('resize', _syncHighlightPositions);
     }
-
     function pickerExit() {
         _pickActive = false;
         _pickType = '';
@@ -795,7 +791,6 @@
         _levelPanel = null;
         showPanel();
     }
-
     function _targetAt(x, y) {
         let el = document.elementFromPoint(x, y);
         while (el && el.shadowRoot) {
@@ -806,7 +801,6 @@
         while (el && PICKER_IDS.has(el.id)) el = el.parentElement;
         return el;
     }
-
     function _onMove(e) {
         e.stopPropagation();
         if (!_pickedEl) {
@@ -816,7 +810,6 @@
             _updateLockHL();
         }
     }
-
     function _getElementDigest(el) {
         const tag = el.tagName.toLowerCase();
         if (['input', 'textarea', 'select'].includes(tag)) {
@@ -836,11 +829,15 @@
         if (text) return `${tag}: "${text}"`;
         return tag;
     }
-
     function _highlightEl(el, mouseX, mouseY) {
         const r = el.getBoundingClientRect();
         _pickHL.style.display = 'block';
-        Object.assign(_pickHL.style, { left: (r.left - 2) + 'px', top: (r.top - 2) + 'px', width: (r.width + 4) + 'px', height: (r.height + 4) + 'px' });
+        Object.assign(_pickHL.style, {
+            left: (r.left - 2) + 'px',
+            top: (r.top - 2) + 'px',
+            width: (r.width + 4) + 'px',
+            height: (r.height + 4) + 'px'
+        });
         // 【scope模式】预览与最终保存结果同构：scope类类型按运行时坐标系生成预览，
         // 避免"面板提示显示A、确认后保存B"的认知失调；scope不可得时回退全局预览
         const previewScope = _pickScopeOf(_pickType, el);
@@ -863,36 +860,45 @@
         diagParts.push(`<span class="ag-diag-size">${w}×${h}</span>`);
         if (el.shadowRoot) diagParts.push(`<span class="ag-diag-shadow">ShadowDOM</span>`);
         const diagHtml = diagParts.length ? `<div class="ag-diag-line">${diagParts.join('<span class="ag-diag-sep">|</span>')}</div>` : '';
-        _pickTip.innerHTML = _lockedBaseEl
-            ? `<span class="ag-tip-sel"><span id="ag-show-levels">展开所有层级</span><span>${esc(sel)} ←${tag}${digestStr}</span></span>${diagHtml}`
-            : `<span class="ag-tip-sel"><span>${esc(sel)} ←${tag}${digestStr}</span></span>${diagHtml}`;
+        _pickTip.innerHTML = _lockedBaseEl ? `<span class="ag-tip-sel"><span id="ag-show-levels">展开所有层级</span><span>${esc(sel)} ←${tag}${digestStr}</span></span>${diagHtml}` : `<span class="ag-tip-sel"><span>${esc(sel)} ←${tag}${digestStr}</span></span>${diagHtml}`;
         _pickTip.style.opacity = '1';
         _pickTip.style.left = Math.min(mouseX + 14, innerWidth - 510) + 'px';
         _pickTip.style.top = (mouseY + 22) + 'px';
     }
-
     function _updateLockHL() {
         if (!_pickLockHL || !_lockedBaseEl) return;
         const r = _lockedBaseEl.getBoundingClientRect();
         _pickLockHL.style.display = 'block';
-        Object.assign(_pickLockHL.style, { left: (r.left - 2) + 'px', top: (r.top - 2) + 'px', width: (r.width + 4) + 'px', height: (r.height + 4) + 'px' });
+        Object.assign(_pickLockHL.style, {
+            left: (r.left - 2) + 'px',
+            top: (r.top - 2) + 'px',
+            width: (r.width + 4) + 'px',
+            height: (r.height + 4) + 'px'
+        });
     }
-
     function _syncHighlightPositions() {
         if (_pickHL && _pickedEl) {
             const r = _pickedEl.getBoundingClientRect();
-            Object.assign(_pickHL.style, { left: (r.left - 2) + 'px', top: (r.top - 2) + 'px', width: (r.width + 4) + 'px', height: (r.height + 4) + 'px' });
+            Object.assign(_pickHL.style, {
+                left: (r.left - 2) + 'px',
+                top: (r.top - 2) + 'px',
+                width: (r.width + 4) + 'px',
+                height: (r.height + 4) + 'px'
+            });
         }
         if (_pickLockHL && _lockedBaseEl) {
             const r = _lockedBaseEl.getBoundingClientRect();
-            Object.assign(_pickLockHL.style, { left: (r.left - 2) + 'px', top: (r.top - 2) + 'px', width: (r.width + 4) + 'px', height: (r.height + 4) + 'px' });
+            Object.assign(_pickLockHL.style, {
+                left: (r.left - 2) + 'px',
+                top: (r.top - 2) + 'px',
+                width: (r.width + 4) + 'px',
+                height: (r.height + 4) + 'px'
+            });
         }
     }
-
     function _hideLockHL() {
         if (_pickLockHL) _pickLockHL.style.display = 'none';
     }
-
     function _showLevelPanel() {
         if (!_lockedBaseEl) return;
         if (!_levelPanel) {
@@ -928,12 +934,17 @@
         _levelPanel.style.left = left + 'px';
         _levelPanel.style.top = top + 'px';
         _levelPanel.style.display = 'flex';
-        _levelPanel.querySelector('#ag-level-close').onclick = (e) => { e.stopPropagation(); _levelPanel.style.display = 'none'; };
+        _levelPanel.querySelector('#ag-level-close').onclick = (e) => {
+            e.stopPropagation();
+            _levelPanel.style.display = 'none';
+        };
         _levelPanel.querySelectorAll('.ag-level-item').forEach(item => {
-            item.onclick = (e) => { e.stopPropagation(); _confirmSelection(chain[+item.dataset.idx]); };
+            item.onclick = (e) => {
+                e.stopPropagation();
+                _confirmSelection(chain[+item.dataset.idx]);
+            };
         });
     }
-
     function _onClick(e) {
         if (_levelPanel && _levelPanel.style.display !== 'none' && _levelPanel.contains(e.target)) return;
         e.stopPropagation();
@@ -942,7 +953,10 @@
             _levelPanel.style.display = 'none';
             return;
         }
-        if (e.target.id === 'ag-show-levels') { _showLevelPanel(); return; }
+        if (e.target.id === 'ag-show-levels') {
+            _showLevelPanel();
+            return;
+        }
         if (e.shiftKey || e.ctrlKey) {
             if (_pickedEl) _confirmSelection(_pickedEl);
             else {
@@ -986,7 +1000,6 @@
         _highlightEl(_pickedEl, e.clientX, e.clientY);
         _updateBarInfo();
     }
-
     function _onCtx(e) {
         if (_levelPanel && _levelPanel.style.display !== 'none' && _levelPanel.contains(e.target)) return;
         e.stopPropagation();
@@ -1021,12 +1034,10 @@
             log('WARN', '已在最底层，无法回退');
         }
     }
-
     function _updateBarInfo() {
         if (!_pickBar || !_pickedEl) return;
         _pickBar.innerHTML = `🎯 当前层级: <span style="color:#86efac">${_domStack.length}</span> (${_pickedEl.tagName.toLowerCase()}) | <span style="font-size:12px;opacity:0.7">左键↑ 右键↓ Shift+点击确认</span>`;
     }
-
     function _confirmSelection(el) {
         // 【新增·改动10】ShadowDOM守卫：选择器生成器无法表达穿越Shadow边界的路径，
         // 保存的配置在外层querySelectorAll中必然命中不了——提前拦截，避免存入死配置
@@ -1080,13 +1091,9 @@
         // 原写法把cfgLoad()的全量merged对象（含whitelist/debugMode）回写进存储，
         // 且defaults.debugMode会在cfgLoad合并顺序中覆盖全局调试开关
         const KEY_MAP = {
-            'chat': 'selChatContainer',
-            'input': 'selInputBox',
-            'send': 'selSendButton',
-            'send-container': 'selSendButtonContainer',
-            'answer': 'selAnswerItem',
-            'code-content': 'selCodeContentElement',
-            'code-copy-button': 'selCodeCopyButton'
+            'chat': 'selChatContainer', 'input': 'selInputBox', 'send': 'selSendButton',
+            'send-container': 'selSendButtonContainer', 'answer': 'selAnswerItem',
+            'code-content': 'selCodeContentElement', 'code-copy-button': 'selCodeCopyButton'
         };
         const key = KEY_MAP[_pickType];
         if (!key) {
@@ -1096,8 +1103,10 @@
         cfgSaveRuntime({ [key]: sel });
         // 【新增·修复B】Agent因缺容器未启动时，旧版靠5s轮询兜底拾取新配置；轮询删除后需显式接管。
         // 仅在"未启动"(_domObserver为空)时重启：运行中重启会清去重表→历史指令重放
-        if (_getEnableState() !== 'disabled' && isWhitelisted() && !_domObserver) {   // 【修复R20】对齐收紧语义
-            initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));   // 【修复R17】
+        if (_getEnableState() !== 'disabled' && isWhitelisted() && !_domObserver) {
+            // 【修复R20】对齐收紧语义
+            initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));
+            // 【修复R17】
         }
         log('OK', `已选择 [${TYPE_LABEL[_pickType]}]:${sel}`);
         const ctxChain = [];
@@ -1112,7 +1121,6 @@
         log('INFO', `目标元素详情: <${el.tagName.toLowerCase()}>, class="${el.className}", id="${el.id}"`);
         pickerExit();
     }
-
     function _onKey(e) {
         if (e.key === 'Escape') {
             e.stopPropagation();
@@ -1125,22 +1133,30 @@
             _confirmSelection(_pickedEl);
         }
     }
-
     /* ================================================================
      * 5. 配置面板
      * ================================================================ */
-
     let _panel = null;
     let _editTarget = 'defaults';
-    let _cleanRulePickIdx = -1;   // 【清理V2】清理规则拾取的行内替换索引(-1=追加新规则)
-
+    let _cleanRulePickIdx = -1; // 【清理V2】清理规则拾取的行内替换索引(-1=追加新规则)
     function showPanel() {
+        // 【修复】菜单回调可能先于 <body>(document-start 注入+loading 期点击)：经 body 就绪执行器收口。
+        // 守卫先于 _ensureStyles/节点创建：无 body 文档上 GM_addStyle 落点不可靠，
+        // 且"先创建后挂载"在挂载失败时会留下游离僵尸节点
+        _runWhenBodyReady(_showPanelImpl);
+    }
+    function _showPanelImpl() {
         _ensureStyles();
         if (!_panel) {
-            _panel = document.createElement('div');
-            _panel.id = 'agent-panel';
-            document.body.appendChild(_panel);
+            // 【修复·僵尸节点】赋值挪到 appendChild 成功之后：原写法先赋值再挂载，
+            // 挂载抛异常时 _panel 残留为游离节点，后续调用跳过创建直达 innerHTML，
+            // 把时序错误伪装成另一类错误
+            const panel = document.createElement('div');
+            panel.id = 'agent-panel';
+            document.body.appendChild(panel);
+            _panel = panel;
         }
+        // ↓↓↓ 以下为原函数体，一字不动 ↓↓↓
         const store = _loadStore();
         const site = _matchSite();
         const inWhitelist = !!site;
@@ -1149,11 +1165,9 @@
         _renderPanel();
         _panel.style.display = 'block';
     }
-
     function hidePanel() {
         if (_panel) _panel.style.display = 'none';
     }
-
     function _renderRules(rules) {
         const list = _panel.querySelector('#ag-rule-list');
         if (!list) return;
@@ -1176,7 +1190,6 @@
             </div>
         `).join('');
     }
-
     function _collectRulesFromDOM() {
         // 【清理V2】作用域收紧到#ag-rule-list:清理规则列表的条目复用了.ag-rule-item类名,
         // 不收紧会把清理规则误并进指令文本清洗规则(其结构无.rule-find,保存时直接TypeError炸掉保存按钮)
@@ -1193,7 +1206,6 @@
         });
         return rules;
     }
-
     // 【清理V2】清理规则列表渲染:label为只读备注;keepIfTextContains经data-keep透传
     // (面板不暴露编辑,机制保留备用——当前无任何内置/迁移路径产出带该标记的规则)
     function _renderCleanRules(rules) {
@@ -1215,7 +1227,6 @@
             </div>
         `).join('');
     }
-
     // 【清理V2】从面板DOM收集规则:返回全新数组(整体替换式写盘,防默认集被就地污染)
     function _collectCleanRulesFromDOM() {
         const items = _panel.querySelectorAll('#ag-clean-rule-list .ag-rule-item');
@@ -1231,7 +1242,6 @@
         });
         return rules;
     }
-
     function _renderPanel() {
         const store = _loadStore();
         const site = _matchSite();
@@ -1288,7 +1298,9 @@
             _renderPanel();
         };
         _panel.querySelector('#ag-wl-add').onclick = doAdd;
-        wlInput.onkeydown = e => { if (e.key === 'Enter') doAdd(); };
+        wlInput.onkeydown = e => {
+            if (e.key === 'Enter') doAdd();
+        };
         _panel.querySelectorAll('.ag-wl-rm').forEach(btn => {
             btn.onclick = () => {
                 const s = _loadStore();
@@ -1297,9 +1309,15 @@
                 _renderPanel();
             };
         });
-        _panel.querySelector('#ag-edit-defaults').onclick = () => { _editTarget = 'defaults'; _renderPanel(); };
+        _panel.querySelector('#ag-edit-defaults').onclick = () => {
+            _editTarget = 'defaults';
+            _renderPanel();
+        };
         if (inWhitelist && hasSiteCfg) {
-            _panel.querySelector('#ag-edit-site').onclick = () => { _editTarget = site; _renderPanel(); };
+            _panel.querySelector('#ag-edit-site').onclick = () => {
+                _editTarget = site;
+                _renderPanel();
+            };
             _panel.querySelector('#ag-del-site').onclick = () => {
                 const s = _loadStore();
                 if (s.perSite && s.perSite[site]) {
@@ -1346,7 +1364,8 @@
                 alert('请先选择发送按钮或容器');
                 return;
             }
-            _startCalibration(_editTarget, liveSel);   // 【修复R5】携带编辑目标
+            _startCalibration(_editTarget, liveSel);
+            // 【修复R5】携带编辑目标
         };
         const posBtns = _panel.querySelectorAll('.ag-pos-btn');
         posBtns.forEach(btn => {
@@ -1434,28 +1453,28 @@
             siteData.verifyMode = _panel.querySelector('input[name="verifyMode"]:checked').value;
             // 【改·改动4】0值语义统一：与运行时同规则对齐
             const _wd2 = parseInt(_panel.querySelector('#ag-wait-delay').value);
-            siteData.waitDelayAfterDone = isNaN(_wd2) ? 500 : Math.max(0, _wd2);   // 0为合法值，仅NaN回落500
+            siteData.waitDelayAfterDone = isNaN(_wd2) ? 500 : Math.max(0, _wd2); // 0为合法值，仅NaN回落500
             const _vt2 = parseInt(_panel.querySelector('#ag-verify-retry-times').value);
-            siteData.verifyRetryTimes = isNaN(_vt2) ? 30 : Math.max(1, _vt2);      // 与运行时同规则(至少1次)
+            siteData.verifyRetryTimes = isNaN(_vt2) ? 30 : Math.max(1, _vt2); // 与运行时同规则(至少1次)
             const _vi2 = parseInt(_panel.querySelector('#ag-verify-retry-interval').value);
             siteData.verifyRetryInterval = isNaN(_vi2) ? 1000 : Math.max(0, _vi2);
             siteData.sendBtnBusyFingerprints = editCfg.sendBtnBusyFingerprints || [];
             siteData.sendBtnIdleFingerprints = editCfg.sendBtnIdleFingerprints || [];
             siteData.sendBtnSendableFingerprints = editCfg.sendBtnSendableFingerprints || [];
-            siteData.sendDebounceDelay = Math.max(0, parseInt(_panel.querySelector('#ag-debounce-delay').value) || 0);   // 【改·改动4】钳制负值
-            siteData.autoSendMode = cfgLoad().autoSendMode || 'click';   // 【改·改动6】读实时存储而非面板渲染快照，避免面板打开期间浮窗切换被保存回滚
-            siteData.cleanRules = _collectCleanRulesFromDOM();           // 【清理V2】统一清理规则列表(旧三件套已退役)
+            siteData.sendDebounceDelay = Math.max(0, parseInt(_panel.querySelector('#ag-debounce-delay').value) || 0); // 【改·改动4】钳制负值
+            siteData.autoSendMode = cfgLoad().autoSendMode || 'click'; // 【改·改动6】读实时存储而非面板渲染快照，避免面板打开期间浮窗切换被保存回滚
+            siteData.cleanRules = _collectCleanRulesFromDOM(); // 【清理V2】统一清理规则列表(旧三件套已退役)
             siteData.textCleanRules = _collectRulesFromDOM();
             siteData.codeTrimStart = parseInt(_panel.querySelector('#ag-trim-start').value) || 0;
             siteData.codeTrimEnd = parseInt(_panel.querySelector('#ag-trim-end').value) || 0;
             const _clipT = parseInt(_panel.querySelector('#ag-clip-timeout').value);
-            siteData.copyInterceptTimeout = isNaN(_clipT) ? 800 : Math.max(0, _clipT);   // 0为合法值，仅空/非法输入回落默认800
-            siteData.memoryInjectFrequency = Math.max(0, parseInt(_panel.querySelector('#ag-memory-freq').value) || 0);   // 【改·改动4】钳制负值
-            siteData.showWatchdog = _panel.querySelector('#ag-watchdog-toggle').checked;   // 【新增·看门狗】
-            siteData.watchdogMsg = _panel.querySelector('#ag-watchdog-msg').value;         // 【新增·看门狗】
+            siteData.copyInterceptTimeout = isNaN(_clipT) ? 800 : Math.max(0, _clipT); // 0为合法值，仅空/非法输入回落默认800
+            siteData.memoryInjectFrequency = Math.max(0, parseInt(_panel.querySelector('#ag-memory-freq').value) || 0); // 【改·改动4】钳制负值
+            siteData.showWatchdog = _panel.querySelector('#ag-watchdog-toggle').checked; // 【新增·看门狗】
+            siteData.watchdogMsg = _panel.querySelector('#ag-watchdog-msg').value; // 【新增·看门狗】
             const _wq = parseInt(_panel.querySelector('#ag-wd-quiet').value);
             siteData.watchdogQuietMs = isNaN(_wq) ? 0 : Math.max(0, _wq);
-            const _mt2 = parseInt(_panel.querySelector('#ag-mem-timeout').value);          // 【新增·记忆挪位】
+            const _mt2 = parseInt(_panel.querySelector('#ag-mem-timeout').value); // 【新增·记忆挪位】
             siteData.memoryInjectTimeout = isNaN(_mt2) ? 3000 : Math.max(0, _mt2);
             siteData.allowAnswerShrink = _panel.querySelector('#ag-allow-shrink').checked; // 【新增·元素减少】
             if (_editTarget === 'defaults') {
@@ -1466,11 +1485,10 @@
             }
             _saveStore(s);
             hidePanel();
-            if (isWhitelisted()) initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));   // 【修复R17】
+            if (isWhitelisted()) initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`)); // 【修复R17】
             if (s.debugMode) showDebug();
         };
     }
-
     /* 【scope模式】scopeType: undefined=全文档计数(旧语义)；'answer'=最后回答内计数；
      * 'code'=最后回答内最后一个代码块内计数——与运行时消费坐标系对齐，
      * 面板"匹配 N 个"从全文档噪声变为运行时真实命中 */
@@ -1483,9 +1501,7 @@
         if (!scopeType) {
             try {
                 const n = document.querySelectorAll(sel).length;
-                el.innerHTML = n === 0 ? '<div class="ag-match ag-m-fail">✘ 未匹配</div>'
-                    : n === 1 ? '<div class="ag-match ag-m-ok">✔ 精确匹配 1 个</div>'
-                        : `<div class="ag-match ag-m-ok">✔ 匹配 ${n} 个</div>`;
+                el.innerHTML = n === 0 ? '<div class="ag-match ag-m-fail">✘ 未匹配</div>' : n === 1 ? '<div class="ag-match ag-m-ok">✔ 精确匹配 1 个</div>' : `<div class="ag-match ag-m-ok">✔ 匹配 ${n} 个</div>`;
             } catch (_) {
                 el.innerHTML = '<div class="ag-match ag-m-fail">✘ 语法错误</div>';
             }
@@ -1514,19 +1530,15 @@
         }
         try {
             const n = base.querySelectorAll(sel).length;
-            el.innerHTML = n === 0 ? '<div class="ag-match ag-m-fail">✘ 坐标系内未命中（实战将走DOM兜底）</div>'
-                : `<div class="ag-match ag-m-ok">✔ 坐标系内命中 ${n} 个</div>`;
+            el.innerHTML = n === 0 ? '<div class="ag-match ag-m-fail">✘ 坐标系内未命中（实战将走DOM兜底）</div>' : `<div class="ag-match ag-m-ok">✔ 坐标系内命中 ${n} 个</div>`;
         } catch (_) {
             el.innerHTML = '<div class="ag-match ag-m-fail">✘ 语法错误</div>';
         }
     }
-
     /* ================================================================
      * 5.5 提取链路测试 (🧪 按钮调试用悬浮框)
      * ================================================================ */
-
     let _testPop = null;
-
     function _showTestPop(anchorBtn, title, text) {
         if (!_testPop) {
             _testPop = document.createElement('div');
@@ -1550,7 +1562,6 @@
             _testPop.style.top = top + 'px';
         }
     }
-
     function _buildLiveTestCfg() {
         const c = cfgLoad();
         c.selChatContainer = _panel.querySelector('#ag-s-chat').value.trim();
@@ -1559,16 +1570,22 @@
         c.selCodeCopyButton = _panel.querySelector('#ag-s-code-copy-btn').value.trim();
         return c;
     }
-
     function _queryAllSafe(root, sel) {
-        try { return [...root.querySelectorAll(sel)]; } catch (e) { return null; }
+        try {
+            return [...root.querySelectorAll(sel)];
+        } catch (e) {
+            return null;
+        }
     }
-
     function _locateLastAnswer(c) {
         let scope = document;
         let note = '';
         if (c.selChatContainer) {
-            try { scope = document.querySelector(c.selChatContainer) || null; } catch (e) { scope = null; }
+            try {
+                scope = document.querySelector(c.selChatContainer) || null;
+            } catch (e) {
+                scope = null;
+            }
             if (!scope) return { err: `❌ 聊天容器选择器未命中: "${c.selChatContainer}"` };
         } else {
             note = '⚠ 未配置聊天容器，已全局查询（与运行时行为不同）\n\n';
@@ -1578,7 +1595,6 @@
         if (answers.length === 0) return { err: `❌ 回答选择器 "${c.selAnswerItem}" 未命中任何元素` };
         return { el: answers[answers.length - 1], note, count: answers.length };
     }
-
     async function _runExtractTest(type, anchor) {
         const c = _buildLiveTestCfg();
         const pop = (title, text) => _showTestPop(anchor, title, text);
@@ -1637,15 +1653,13 @@
             return pop('🧪 复制按钮测试', out);
         }
     }
-
     /* ================================================================
      * 6. Agent 核心逻辑
      * ================================================================ */
-
     let _clipboardMode = false;
     let _permissionEnabled = true;
     let _isProcessing = false;
-    let _finalSendInProgress = false;   // 【新增·修复M】收口互斥：多个传输批次完成都会触发收口尝试，防双发送器
+    let _finalSendInProgress = false; // 【新增·修复M】收口互斥：多个传输批次完成都会触发收口尝试，防双发送器
     let _cmdQueue = [];
     // 【删·改动2】let _sendPromiseChain = Promise.resolve(); （死代码）
     let _isCalibrating = false;
@@ -1653,8 +1667,7 @@
     const MAX_DISPATCH_RETRIES = 3;
     const TASK_START = '\n<poker_agent_task>\n=== Poker Agent Task ===\n';
     const TASK_END = '\n=== Poker Agent Task End ===\n</poker_agent_task>\n';
-    let _runtimePort = 0;   // 【新增】运行时端口覆盖：0=跟随配置。只活在内存，永不写 GM 存储，页面刷新即失效
-
+    let _runtimePort = 0; // 【新增】运行时端口覆盖：0=跟随配置。只活在内存，永不写 GM 存储，页面刷新即失效
     function _agentEndpoint(path) {
         // 【新增·改动7】端点统一派生：七处散落的 apiUrl.replace('/agent-exec', ...) 收敛到单一出口。
         // apiUrl 配置格式向后兼容(仍填完整exec地址)，仅剥离尾部后拼显式路径
@@ -1665,31 +1678,29 @@
             try {
                 const u = new URL(base);
                 u.port = String(_runtimePort);
-                base = u.href.replace(/\/$/, '');   // URL 规范化会给裸 host 补尾斜杠，剥掉以免与显式 path 前缀撞成双斜杠
+                base = u.href.replace(/\/$/, ''); // URL 规范化会给裸 host 补尾斜杠，剥掉以免与显式 path 前缀撞成双斜杠
             } catch (e) { }
         }
         return base + path;
     }
-
     let _taskList = [];
     let _sseEventSource = null;
     // 【新增·修复】SSE 断线自动重连：后端重启/闪断时旧版直接摆烂，非终态任务变僵尸 → 收口永假。
     // 重连成功后由后端 /agent-stream 的注册表回放补齐断连期间丢失的事件
-    const SSE_RECONNECT_MAX = 5;       // 连续重连失败上限（耗尽后未终态任务标记 killed 收口）
-    const SSE_RECONNECT_BASE_MS = 2000;   // 首次重试延时基数（指数退避：2s→4s→8s→16s→30s 封顶）
-    const SSE_RECONNECT_CAP_MS = 30000;   // 退避延时上限
-    let _sseRetryCount = 0;            // 连续失败计数（收到数据归零；新批次派发时归零重置预算）
-    let _sseRetryJob = null;           // 在途重连定时器句柄（新连接建立/停止/清空会话时取消）
-    let _sseReplaySeen = new Set();    // 当前连接已见任务ID集合（replay_done 对账僵尸用）
-
+    const SSE_RECONNECT_MAX = 5; // 连续重连失败上限（耗尽后未终态任务标记 killed 收口）
+    const SSE_RECONNECT_BASE_MS = 2000; // 首次重试延时基数（指数退避：2s→4s→8s→16s→30s 封顶）
+    const SSE_RECONNECT_CAP_MS = 30000; // 退避延时上限
+    let _sseRetryCount = 0; // 连续失败计数（收到数据归零；新批次派发时归零重置预算）
+    let _sseRetryJob = null; // 在途重连定时器句柄（新连接建立/停止/清空会话时取消）
+    let _sseReplaySeen = new Set(); // 当前连接已见任务ID集合（replay_done 对账僵尸用）
     let _roundCount = 0;
     let _lastMemoryInjectRound = 0;
     let _domObserver = null;
-    let _containerWaitStop = null;   // 【新增·修复E】容器等待观察器句柄
-    let _initToken = 0;              // 【新增·改动2】初始化令牌：每次initAgent自增；旧链在挂起恢复点自检后作废
-    let _pollConfigSeq = 0;          // 【新增·改动2】轮询链令牌：与_initToken配对，旧轮询链自杀
-    let _scanPending = false;        // 【改·修复J】待处理mutation批次标志（替代_scanScheduled）
-    let _scanRunning = false;        // 【新增·修复J】扫描串行锁：覆盖整个异步扫描周期直至泵排空
+    let _containerWaitStop = null; // 【新增·修复E】容器等待观察器句柄
+    let _initToken = 0; // 【新增·改动2】初始化令牌：每次initAgent自增；旧链在挂起恢复点自检后作废
+    let _pollConfigSeq = 0; // 【新增·改动2】轮询链令牌：与_initToken配对，旧轮询链自杀
+    let _scanPending = false; // 【改·修复J】待处理mutation批次标志（替代_scanScheduled）
+    let _scanRunning = false; // 【新增·修复J】扫描串行锁：覆盖整个异步扫描周期直至泵排空
     let _tasksFinished = false;
     let _lastAnswerEl = null;
     let _lastAnswerCount = 0;
@@ -1697,23 +1708,23 @@
     let _heartbeatCounter = 0;
     let _knownAnswers = [];
     let _noAnswerCount = 0;
-    let _cmdScanCursor = 0;          // 指令扫描游标（lastAnswer.textContent 字符坐标）：最后一个已消费【/cmd】的结束位置
-    let _sessionEpoch = 0;           // 会话代际：仅 会话清空 / initAgent 时自增；作废所有在途扫描
-    let _watchdogActive = false;     // 【新增·看门狗】叫醒周期进行中：发送后→新回答出现前，挡住重复叫
-    let _watchdogDisarmed = false;   // 【新增·看门狗】已解除武装：扫到【double_check】后、新指令出现前不再叫
-    let _watchdogWarned = false;     // 【新增·看门狗】空闲态未校准的一次性警告标志
-    let _suppressWatchdog = false;   // 【新增·看门狗】收口发送抑制窗口：回执发出后→LLM新回答出现前，防抢叫
-    let _roundTicked = false;        // 【新增·tick修复】本回答轮是否已执行记忆tick（防流式分批重复tick）
-
-    function _pollConfig(seq) {   // 【改·改动2】签名加令牌参数
-        if (!_pollConfigActive || seq !== _pollConfigSeq) return;   // 【改·改动2】令牌不匹配即自杀，防双轮询链
-        const pollUrl = _agentEndpoint('/agent-config-poll');   // 【改·改动7】
+    let _cmdScanCursor = 0; // 指令扫描游标（lastAnswer.textContent 字符坐标）：最后一个已消费【/cmd】的结束位置
+    let _sessionEpoch = 0; // 会话代际：仅 会话清空 / initAgent 时自增；作废所有在途扫描
+    let _watchdogActive = false; // 【新增·看门狗】叫醒周期进行中：发送后→新回答出现前，挡住重复叫
+    let _watchdogDisarmed = false; // 【新增·看门狗】已解除武装：扫到【double_check】后、新指令出现前不再叫
+    let _watchdogWarned = false; // 【新增·看门狗】空闲态未校准的一次性警告标志
+    let _suppressWatchdog = false; // 【新增·看门狗】收口发送抑制窗口：回执发出后→LLM新回答出现前，防抢叫
+    let _roundTicked = false; // 【新增·tick修复】本回答轮是否已执行记忆tick（防流式分批重复tick）
+    function _pollConfig(seq) {
+        // 【改·改动2】签名加令牌参数
+        if (!_pollConfigActive || seq !== _pollConfigSeq) return; // 【改·改动2】令牌不匹配即自杀，防双轮询链
+        const pollUrl = _agentEndpoint('/agent-config-poll'); // 【改·改动7】
         GM_xmlhttpRequest({
             method: 'GET',
             url: pollUrl,
             timeout: 30000,
             onload(r) {
-                if (!_pollConfigActive || seq !== _pollConfigSeq) return;   // 【改·改动2】
+                if (!_pollConfigActive || seq !== _pollConfigSeq) return; // 【改·改动2】
                 if (r.status === 200) {
                     try {
                         const data = JSON.parse(r.responseText);
@@ -1727,24 +1738,24 @@
                         }
                     } catch (e) { }
                 }
-                _pollConfig(seq);   // 【改·改动2】传递令牌
+                _pollConfig(seq); // 【改·改动2】传递令牌
             },
             onerror() {
-                if (!_pollConfigActive || seq !== _pollConfigSeq) return;   // 【改·改动2】
-                setTimeout(() => _pollConfig(seq), 5000);   // 【改·改动2】传递令牌（入口处自检，无需预判）
+                if (!_pollConfigActive || seq !== _pollConfigSeq) return; // 【改·改动2】
+                setTimeout(() => _pollConfig(seq), 5000);
+                // 【改·改动2】传递令牌（入口处自检，无需预判）
             },
             ontimeout() {
-                if (!_pollConfigActive || seq !== _pollConfigSeq) return;   // 【改·改动2】
-                _pollConfig(seq);   // 【改·改动2】
+                if (!_pollConfigActive || seq !== _pollConfigSeq) return; // 【改·改动2】
+                _pollConfig(seq); // 【改·改动2】
             }
         });
     }
-
     function _syncInitialConfig() {
         return new Promise(resolve => {
             GM_xmlhttpRequest({
                 method: 'GET',
-                url: _agentEndpoint('/agent-exec'),   // 【改·改动7】
+                url: _agentEndpoint('/agent-exec'), // 【改·改动7】
                 timeout: 3000,
                 onload(r) {
                     if (r.status === 200) {
@@ -1761,70 +1772,71 @@
             });
         });
     }
-
     /* ================================================================
      * 6.0 剪贴板总闸门（常驻Hook · 唯一可信出口）
      * 原理：无论页面用何种姿势复制（execCommand选区 / writeText / write富格式），
      * 物理上都必须经由这三条API通道之一。在此设卡，一夫当关。
      * - 事件(copy)监听已废弃：探针证实本站有中间层stopPropagation掐断冒泡，
-     *   且copy事件内getData()恒为空串，属双重死路，永不复活。
+     * 且copy事件内getData()恒为空串，属双重死路，永不复活。
      * - 平时零开销：无消费者时纯直通转发；广播仅在等待收割时发生。
      * ================================================================ */
-
-    let _clipHooksInstalled = false;   // 幂等哨兵：防止initAgent反复调用造成包装套娃
-    let _clipConsumers = [];           // 一次性消费者队列：等待收割的本次请求们
-    let _gateEverFired = false;        // 【新增·改动9】闸门是否成功广播过：用于拦截超时时判定环境异常
-
+    let _clipHooksInstalled = false; // 幂等哨兵：防止initAgent反复调用造成包装套娃
+    let _clipConsumers = []; // 一次性消费者队列：等待收割的本次请求们
+    let _gateEverFired = false; // 【新增·改动9】闸门是否成功广播过：用于拦截超时时判定环境异常
     /** 【新增】复制拦截窗口统一读取：0为合法值(只拦同步链、不等待异步回包)，仅未设置/非法值回落默认800 */
     function _getClipInterceptTimeout() {
         const t = parseInt(cfgLoad().copyInterceptTimeout);
         return isNaN(t) ? 800 : Math.max(0, t);
     }
-
     /** 向所有在候消费者广播剪贴板载荷；广播即清场(一次性)，空白负载不过闸 */
     function _broadcastClipboard(text) {
-        if (!text || !String(text).trim()) return;   // 空白内容：不惊动消费者(空代码块由上方超时回退兜底)
-        _gateEverFired = true;   // 【新增·改动9】
+        if (!text || !String(text).trim()) return; // 空白内容：不惊动消费者(空代码块由上方超时回退兜底)
+        _gateEverFired = true; // 【新增·改动9】
         // 【改·修复K】FIFO单投递：一份载荷只交付给最早入队的消费者。合法流程等待者恒≤1
         // （修复J后扫描串行，块间提取本就先后执行）；若意外并发（如面板🧪测试撞上扫描），
         // 单投递保证各等待者要么拿到自己的载荷、要么超时回退读元素文本——而非全体收到
         // 同一份张冠李戴的内容。旧版全体广播正是本次指令内容错乱的直接推手
         const consume = _clipConsumers.shift();
         if (consume) {
-            try { consume(String(text)); } catch (e) { /* 单点异常不连坐 */ }
+            try {
+                consume(String(text));
+            } catch (e) { /* 单点异常不连坐 */ }
         }
     }
-
     /** 安装三口总闸门：startAgent时执行一次。全程使用unsafeWindow确保作用域命中页面真实环境 */
     function _installClipboardHooks() {
-        if (_clipHooksInstalled) return;   // 幂等闸：包装套娃会导致广播双发
+        if (_clipHooksInstalled) return; // 幂等闸：包装套娃会导致广播双发
         _clipHooksInstalled = true;
-        const W = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window;   // 页面真实作用域
+        const W = (typeof unsafeWindow !== 'undefined') ? unsafeWindow : window; // 页面真实作用域
         /* ── 闸门①：execCommand('copy'|'cut')【一号主闸·探针实证本站主通路】── */
         const pageDoc = W.document;
-        const origExec = pageDoc.execCommand.bind(pageDoc);   // 预bind保this，防重入丢上下文
-        pageDoc.execCommand = function (cmd, ui, value) {      // 薄代理：签名透传
+        const origExec = pageDoc.execCommand.bind(pageDoc); // 预bind保this，防重入丢上下文
+        pageDoc.execCommand = function (cmd, ui, value) {
+            // 薄代理：签名透传
             if (cmd === 'copy' || cmd === 'cut') {
-                try { _broadcastClipboard(String(W.getSelection())); } catch (e) { }
+                try {
+                    _broadcastClipboard(String(W.getSelection()));
+                } catch (e) { }
             }
-            return origExec(cmd, ui, value);   // 无条件透传：页面自己的复制功能毫发无损
+            return origExec(cmd, ui, value); // 无条件透传：页面自己的复制功能毫发无损
         };
         /* ── 闸门②③：Async Clipboard API（防御性副闸：站点未来切换姿势时自动接管）── */
         try {
             const clip = W.navigator.clipboard;
             if (clip) {
-                const origWriteText = clip.writeText.bind(clip);   // writeText纯文本口
+                const origWriteText = clip.writeText.bind(clip); // writeText纯文本口
                 clip.writeText = function (text) {
                     _broadcastClipboard(text);
-                    return origWriteText(text);   // 无条件透传真写，绝不阻挠页面自身功能
+                    return origWriteText(text); // 无条件透传真写，绝不阻挠页面自身功能
                 };
-                if (typeof clip.write === 'function') {            // write富格式口
+                if (typeof clip.write === 'function') { // write富格式口
                     const origWrite = clip.write.bind(clip);
                     clip.write = function (items) {
                         try {
-                            [...items].forEach(item => {           // ClipboardItem.types枚举各mime
+                            [...items].forEach(item => {
+                                // ClipboardItem.types枚举各mime
                                 if ([...item.types].includes('text/plain')) {
-                                    Promise.resolve(item.getType('text/plain'))   // getType返回Promise<Blob>
+                                    Promise.resolve(item.getType('text/plain')) // getType返回Promise<Blob>
                                         .then(blob => blob.text())
                                         .then(_broadcastClipboard)
                                         .catch(() => { /* 读不出blob则罢，正常路径不受影响 */ });
@@ -1840,7 +1852,6 @@
         }
         log('INFO', '🛃 剪贴板总闸门已常驻布防 (execCommand/writeText/write)');
     }
-
     function _gateSelfTest() {
         // 【修复R18】未装闸门时的自检是假阳性:替换的是原始execCommand而非闸门化包装,"通过"只证明
         // 浏览器复制通道可达，与正式闸门链路无关。未安装(未启用或非白名单站点)直接中止并指路
@@ -1857,13 +1868,16 @@
                 log('WARN', '🧪 自检中止：当前有拦截请求在等待，避免互相干扰');
                 return;
             }
-            const gated = pageDoc.execCommand;   // 当前已闸门化的execCommand
+            const gated = pageDoc.execCommand; // 当前已闸门化的execCommand
             let got = null;
             const consume = (t) => { got = t; };
             _clipConsumers.push(consume);
-            pageDoc.execCommand = function (cmd, ui, value) {   // 自检模式闸门：广播但绝不经手真实剪贴板
+            pageDoc.execCommand = function (cmd, ui, value) {
+                // 自检模式闸门：广播但绝不经手真实剪贴板
                 if (cmd === 'copy' || cmd === 'cut') {
-                    try { _broadcastClipboard(String(W.getSelection())); } catch (e) { }
+                    try {
+                        _broadcastClipboard(String(W.getSelection()));
+                    } catch (e) { }
                 }
                 return false;
             };
@@ -1872,19 +1886,24 @@
             probe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;';
             (document.body || document.documentElement).appendChild(probe);
             const sel = W.getSelection();
-            const saved = sel.rangeCount ? sel.getRangeAt(0) : null;   // 保存用户原选区
+            const saved = sel.rangeCount ? sel.getRangeAt(0) : null; // 保存用户原选区
             const range = document.createRange();
             range.selectNodeContents(probe);
             sel.removeAllRanges();
             sel.addRange(range);
             let called = false;
-            try { called = !!pageDoc.execCommand('copy', false, null); } catch (e) { }
+            try {
+                called = !!pageDoc.execCommand('copy', false, null);
+            } catch (e) { }
             sel.removeAllRanges();
-            if (saved) { try { sel.addRange(saved); } catch (e) { } }   // 还原用户选区
+            if (saved) {
+                try { sel.addRange(saved); } catch (e) { }
+            }
+            // 还原用户选区
             probe.remove();
-            pageDoc.execCommand = gated;   // 还原正式闸门
+            pageDoc.execCommand = gated; // 还原正式闸门
             const idx = _clipConsumers.indexOf(consume);
-            if (idx !== -1) _clipConsumers.splice(idx, 1);   // 未广播时手动清队，防残留消费者吃掉下一次真实载荷
+            if (idx !== -1) _clipConsumers.splice(idx, 1); // 未广播时手动清队，防残留消费者吃掉下一次真实载荷
             if (got && got.includes('__AGENT_GATE_PROBE__')) {
                 log('OK', `🧪 剪贴板闸门自检通过：广播→消费者链路正常 (execCommand返回${called})`);
             } else {
@@ -1894,13 +1913,12 @@
             log('WARN', `🧪 自检异常(不影响正常功能): ${e.message}`);
         }
     }
-
     /* 拦截流程重构：由"装卸补丁的收费站"降级为纯订阅消费者 */
     function _interceptCopy(btn) {
         return new Promise(resolve => {
             let settled = false;
-            let lastText = null;    // 窗口内最后一次广播载荷
-            let flushTimer = null;  // 静默结算计时器
+            let lastText = null; // 窗口内最后一次广播载荷
+            let flushTimer = null; // 静默结算计时器
             const timeout = _getClipInterceptTimeout();
             // 【修复R23】多广播累积窗口：实测单次点击可触发多次复制广播，且首次广播可能携带
             // 上一次复制遗留的旧选区（=上一代码块内容），第二次才是本块内容。旧版"首个非空广播
@@ -1924,14 +1942,13 @@
             const consume = (text) => {
                 lastText = String(text);
                 if (flushTimer) clearTimeout(flushTimer);
-                flushTimer = setTimeout(() => done(lastText), FLUSH_MS);   // 续命：静默满窗才结算
+                flushTimer = setTimeout(() => done(lastText), FLUSH_MS); // 续命：静默满窗才结算
             };
             _clipConsumers.push(consume);
-            const timer = setTimeout(() => done(lastText), timeout);   // 超时兜底：带上已收集的最后值
+            const timer = setTimeout(() => done(lastText), timeout); // 超时兜底：带上已收集的最后值
             btn.click();
         });
     }
-
     function _findCopyButton(codeEl, btnSel, codeSel, scopeEl) {
         const inner = codeEl.querySelector(btnSel);
         if (inner) return { btn: inner, depth: 0 };
@@ -1948,7 +1965,6 @@
         }
         return null;
     }
-
     /**
      * 按 rawText 字符偏移物理截断克隆 DOM：删除 offset 之前的所有内容。
      * 坐标基准成立前提：cloneNode(true) 后、清理前，clone.textContent === el.textContent
@@ -1986,15 +2002,15 @@
         // 防御：offset ≥ 全文长度（正常时序触发不到）——等价于清空
         while (clone.firstChild) clone.firstChild.remove();
     }
-
     async function getCleanText(el, cfg, logBuf, opts) {
-        const _log = (lv, msg) => { if (logBuf) logBuf.push([lv, msg]); };
+        const _log = (lv, msg) => {
+            if (logBuf) logBuf.push([lv, msg]);
+        };
         const clone = el.cloneNode(true);
         const codeBlocks = [];
-
         // ===== 游标截断：物理删除 offset 之前的前缀（旧指令连同其【cmd】标签、代码块一起消失）=====
         let codeIdxOffset = 0;
-        const fromOffset = opts?.fromOffset || 0;   // 调用方只传数字，无需再 parseInt 兜底
+        const fromOffset = opts?.fromOffset || 0; // 调用方只传数字，无需再 parseInt 兜底
         if (fromOffset > 0) {
             const lenBefore = clone.textContent.length;
             const liveCodeTotal = cfg.selCodeContentElement ? el.querySelectorAll(cfg.selCodeContentElement).length : 0;
@@ -2006,7 +2022,6 @@
             }
             _log('DEBUG', `✂️ 克隆已按游标截断: offset=${fromOffset}，文本 ${lenBefore}→${clone.textContent.length} 字符，跳过旧代码块 ${codeIdxOffset} 个`);
         }
-
         if (cfg.selCodeContentElement) {
             const liveCodeEls = el.querySelectorAll(cfg.selCodeContentElement);
             const cloneCodeEls = clone.querySelectorAll(cfg.selCodeContentElement);
@@ -2018,7 +2033,7 @@
             } else {
                 _log('INFO', `📦 代码元素选择器 "${cfg.selCodeContentElement}" 命中 ${liveCodeEls.length} 个代码块 (游标前跳过 ${codeIdxOffset} 个)`);
                 for (let i = 0; i < liveCodeEls.length; i++) {
-                    if (i < codeIdxOffset) continue;   // 游标前旧块：不点按钮、不重复提取
+                    if (i < codeIdxOffset) continue; // 游标前旧块：不点按钮、不重复提取
                     const liveEl = liveCodeEls[i];
                     let codeText = '';
                     const tag = `代码块[${i + 1}/${liveCodeEls.length}]`;
@@ -2066,7 +2081,7 @@
                         }
                     }
                     if (codeText) {
-                        const cbId = codeBlocks.length;   // 占位符ID用实际入队下标，与循环下标解耦（防中间块失败错位）
+                        const cbId = codeBlocks.length; // 占位符ID用实际入队下标，与循环下标解耦（防中间块失败错位）
                         codeBlocks.push(codeText);
                         const cloneIdx = i - codeIdxOffset;
                         const target = cloneCodeEls[cloneIdx].closest('pre') || cloneCodeEls[cloneIdx];
@@ -2081,7 +2096,6 @@
         } else {
             _log('INFO', `📦 未配置代码元素选择器，全程DOM兜底提取`);
         }
-
         // ===== 【清理V2】统一清理规则引擎:按列表顺序在克隆树上移除命中元素 =====
         // 旧实现散落四段(关键词子串/details硬编码/按钮类/pre+CodeSTART保护),语义各不一致;
         // 现全部收敛为"选择器+启用+可选保护标记"的规则。单条语法错误只跳过该条并告警,不连坐
@@ -2093,7 +2107,9 @@
                 continue;
             }
             let nodes = null;
-            try { nodes = clone.querySelectorAll(rule.selector); } catch (e) {
+            try {
+                nodes = clone.querySelectorAll(rule.selector);
+            } catch (e) {
                 _log('WARN', `🧹 清理规则语法错误: "${rule.selector}" - ${e.message}，该条已跳过`);
                 continue;
             }
@@ -2102,7 +2118,6 @@
                 _log('INFO', `🧹 已移除 ${nodes.length} 个元素 (规则: ${rule.selector})`);
             }
         }
-
         (function injectNewlines(node) {
             for (let i = node.childNodes.length - 1; i >= 0; i--) {
                 const child = node.childNodes[i];
@@ -2114,7 +2129,6 @@
                 }
             }
         })(clone);
-
         const rawText = clone.textContent;
         if (codeBlocks.length > 0) {
             const parts = rawText.split(/\u0000CODE(\d+)\u0000/);
@@ -2138,7 +2152,6 @@
         _log('INFO', `ℹ️ 纯DOM兜底提取完成 (${rawText.length} 字符)`);
         return rawText;
     }
-
     /**
      * 【指纹V2】后代图标签名：收集指定节点后代中前 3 个 path 的 d 属性 / use 的 href，
      * 每个值截前 24 字符。设计动机：DeepSeek 等站点发送按钮的忙/闲两态（send↔stop）
@@ -2156,9 +2169,7 @@
             for (let i = 0; i < nodes.length && parts.length < 3; i++) {
                 const n = nodes[i];
                 // path 取几何数据 d；use 取引用目标（新旧两种写法都读）
-                const v = n.tagName.toLowerCase() === 'path'
-                    ? (n.getAttribute('d') || '')
-                    : (n.getAttribute('href') || n.getAttribute('xlink:href') || '');
+                const v = n.tagName.toLowerCase() === 'path' ? (n.getAttribute('d') || '') : (n.getAttribute('href') || n.getAttribute('xlink:href') || '');
                 if (v) parts.push(`${n.tagName.toLowerCase()}${v.slice(0, 24)}`);
             }
         } catch (e) {
@@ -2167,7 +2178,6 @@
         // 签名收集失败按空串处理，不阻断指纹主链
         return parts.join(';');
     }
-
     function _getSendBtnFingerprint(selOverride) {
         // 【修复R6】可选选择器覆盖：校准时让"面板现填未保存"的选择器参与指纹计算（指纹与锚点必须同源，
         // 否则校准对象和判定对象脱节）。运行时路径不传，行为不变
@@ -2183,7 +2193,11 @@
              * 判别面只扩不缩，配置缺陷场景安全降级 */
             let carrier = null;
             if (c.selSendButton) {
-                try { carrier = container.querySelector(c.selSendButton); } catch (_) { carrier = null; }
+                try {
+                    carrier = container.querySelector(c.selSendButton);
+                } catch (_) {
+                    carrier = null;
+                }
             }
             const parts = [];
             for (const child of container.children) {
@@ -2202,7 +2216,8 @@
                     parts.push(child.tagName);
                 }
             }
-            return `C2:${parts.join('|')}`;   // 【指纹V3】前缀换代：旧 C: 指纹在此公式下永不命中（哑弹自然失效）
+            return `C2:${parts.join('|')}`;
+            // 【指纹V3】前缀换代：旧 C: 指纹在此公式下永不命中（哑弹自然失效）
         }
         if (!c.selSendButton) return null;
         const el = document.querySelector(c.selSendButton);
@@ -2216,14 +2231,13 @@
         return `${el.tagName}|${style}|${cls}|${innerTag}|${disabled}|${ariaDisabled}|${ariaLabel}|${_iconSignature(el)}`;
         // 【指纹V2】末位追加后代图标签名段：忙/闲图标不同的站点（如 DeepSeek send↔stop）靠此段区分。即使签名为空也追加'|'，保证新旧公式产物字符串必不相同
     }
-
     /**
      * 【修复H】发送按钮指纹事件观察器：监听指纹取值基准(容器或按钮)的变化即回调。
      * 观察拓扑三层（解决定向观察器"锚点异父重建"失联盲区——原版锚点被移到不同父节点后，
      * 本体与父观察器双双哑火，_waitForLLMFinish可永久悬挂并锁死_isProcessing）：
      * ①保底层(body级childList+subtree)：锚点无论移除还是异父重建，摘除/插入动作必然在
-     *   文档树留下结构mutation，本层永不失联。只挂childList不挂attributes：
-     *   属性变化由定向层低延迟捕捉，避免body级全量属性监听把任意属性抖动放大成全树事件。
+     * 文档树留下结构mutation，本层永不失联。只挂childList不挂attributes：
+     * 属性变化由定向层低延迟捕捉，避免body级全量属性监听把任意属性抖动放大成全树事件。
      * ②定向层(锚点本体+父节点)：属性/文本/子节点变化的主力路径，锚点漂移时整体重建。
      * ③漂移检测：每次事件校验querySelector结果是否仍为定向层锚定节点，漂移即重挂。
      * 闭环：漂移必先经"摘除"→摘除必触发保底层→检测必有机会执行。
@@ -2231,34 +2245,40 @@
      * @returns {Function} 停止观察(回收保底层+当前定向层全部观察器，幂等安全)
      */
     function _observeSendBtnFingerprint(onChange, selOverride) {
-        const c = selOverride ? { ...cfgLoad(), ...selOverride } : cfgLoad();   // 【修复R6】同上，仅校准路径传入
+        const c = selOverride ? { ...cfgLoad(), ...selOverride } : cfgLoad(); // 【修复R6】同上，仅校准路径传入
         const targetSel = c.selSendButtonContainer || c.selSendButton;
         let stopped = false;
-        const baseStops = [];        // 【修复H】保底观察器句柄（生命周期=停止函数）
-        let directedStops = [];      // 【修复H】定向观察器句柄（锚点漂移时整体重建）
-        let watchedEl = null;        // 【修复H】定向层当前锚定节点（漂移检测基准）
-
+        const baseStops = []; // 【修复H】保底观察器句柄（生命周期=停止函数）
+        let directedStops = []; // 【修复H】定向观察器句柄（锚点漂移时整体重建）
+        let watchedEl = null; // 【修复H】定向层当前锚定节点（漂移检测基准）
         function queryAnchor() {
             if (!targetSel) return null;
-            try { return document.querySelector(targetSel); } catch (e) { return null; }
+            try {
+                return document.querySelector(targetSel);
+            } catch (e) {
+                return null;
+            }
         }
-
         function make(node, opts, bucket) {
-            const mo = new MutationObserver(() => { if (!stopped) handler(); });
+            const mo = new MutationObserver(() => {
+                if (!stopped) handler();
+            });
             mo.observe(node, opts);
-            bucket.push(() => { try { mo.disconnect(); } catch (e) { } });
+            bucket.push(() => {
+                try {
+                    mo.disconnect();
+                } catch (e) { }
+            });
         }
-
         function attachDirected() {
-            directedStops.forEach(s => s());   // 回收旧定向层
+            directedStops.forEach(s => s()); // 回收旧定向层
             directedStops = [];
             watchedEl = queryAnchor();
-            if (!watchedEl) return;   // 锚点暂缺：仅保底层值守；重现时结构mutation触发handler→自动重挂
+            if (!watchedEl) return; // 锚点暂缺：仅保底层值守；重现时结构mutation触发handler→自动重挂
             make(watchedEl, { attributes: true, childList: true, characterData: true, subtree: true }, directedStops);
             // 【指纹V2】摘除attributeFilter白名单：SVG path 的 d 属性（忙/闲图标切换的真信号，可能是原地改值而非换节点）不在旧白名单内，白名单存在即失明。改为全属性监听：按钮子树规模有限开销可忽略；hover 抖动的 class 变化旧白名单本就监听，风险面无扩大
-            if (watchedEl.parentElement) make(watchedEl.parentElement, { childList: true }, directedStops);   // 兜底本体被整体替换
+            if (watchedEl.parentElement) make(watchedEl.parentElement, { childList: true }, directedStops); // 兜底本体被整体替换
         }
-
         function handler() {
             if (stopped) return;
             // 【修复H】漂移检测：每次事件校验锚点归属。检测成本=一次querySelector(微秒级)，
@@ -2266,18 +2286,17 @@
             if (queryAnchor() !== watchedEl) attachDirected();
             onChange();
         }
-
         // 装配（function声明提升，make/attachDirected/handler互相引用无TDZ风险）
-        make(document.body || document.documentElement, { childList: true, subtree: true }, baseStops);   // ①保底层
-        attachDirected();   // ②定向层装配
-
+        make(document.body || document.documentElement, { childList: true, subtree: true }, baseStops);
+        // ①保底层
+        attachDirected();
+        // ②定向层装配
         return () => {
             stopped = true;
             baseStops.forEach(s => s());
             directedStops.forEach(s => s());
         };
     }
-
     /**
      * 【修复C】通用指纹条件等待：满足predicate即resolve，可带超时。事件驱动，零轮询。
      * 返回predicate判定结果(超时为false)。内部统一settle回收观察器和watchdog。
@@ -2296,15 +2315,19 @@
             };
             const evaluate = () => {
                 let ok = false;
-                try { ok = !!predicate(_getSendBtnFingerprint()); } catch (e) { ok = true; }   // 指纹异常按放行处理
+                try {
+                    ok = !!predicate(_getSendBtnFingerprint());
+                } catch (e) {
+                    ok = true;
+                }
+                // 指纹异常按放行处理
                 if (ok) settle(true);
             };
             if (timeoutMs > 0) watchdog = setTimeout(() => settle(false), timeoutMs);
             stop = _observeSendBtnFingerprint(evaluate);
-            evaluate();   // 先判一次：条件可能已满足
+            evaluate(); // 先判一次：条件可能已满足
         });
     }
-
     function _makeDraggable(el, handle) {
         const trigger = handle || el;
         trigger.addEventListener('mousedown', (e) => {
@@ -2334,7 +2357,6 @@
             e.preventDefault();
         });
     }
-
     // 【新增】窗口缩放把手：右下角拖拽改尺寸。不用原生 CSS resize:both ——
     // 它与 max-height:60vh 的初始钳制互斥（resize 写入的 height 会被 max-height 钳死，调不大）。
     // 自绘把手：拖动瞬间解除 60vh 交权给用户，尺寸留在 inline style（会话内持久，刷新恢复默认）
@@ -2343,11 +2365,11 @@
             e.preventDefault();
             e.stopPropagation();
             const rect = el.getBoundingClientRect();
-            el.style.maxHeight = 'none';   // 用户接管尺寸：解除初始 60vh 钳制，此后高度完全由 inline width/height 决定
+            el.style.maxHeight = 'none'; // 用户接管尺寸：解除初始 60vh 钳制，此后高度完全由 inline width/height 决定
             const startX = e.clientX, startY = e.clientY;
             const startW = rect.width, startH = rect.height;
             const onMove = (ev) => {
-                el.style.width = Math.max(260, startW + ev.clientX - startX) + 'px';    // 最小尺寸钳制防拖没
+                el.style.width = Math.max(260, startW + ev.clientX - startX) + 'px'; // 最小尺寸钳制防拖没
                 el.style.height = Math.max(120, startH + ev.clientY - startY) + 'px';
             };
             const onUp = () => {
@@ -2358,13 +2380,12 @@
             document.addEventListener('mouseup', onUp);
         });
     }
-
     function _startCalibration(editTarget, liveSel) {
         // 【修复R5/R6】签名扩展：编辑目标 + 面板实时选择器（可缺省，缺省回落旧行为）
         if (_isCalibrating) return;
         _isCalibrating = true;
         hidePanel();
-        editTarget = editTarget || _getConfigSource();   // 【修复R5】目标锁定在发起时刻：校准期间用户可重开面板切编辑视图，finish 时读模块变量会漂移
+        editTarget = editTarget || _getConfigSource(); // 【修复R5】目标锁定在发起时刻：校准期间用户可重开面板切编辑视图，finish 时读模块变量会漂移
         const bar = document.createElement('div');
         bar.id = 'ag-calibrate-bar';
         document.body.appendChild(bar);
@@ -2384,8 +2405,9 @@
             if (liveSel.selSendButton) selOverride.selSendButton = liveSel.selSendButton;
         }
         const hasOverride = Object.keys(selOverride).length > 0;
-        const fpArgs = () => (hasOverride ? selOverride : undefined);   // 指纹/观察器共用同一份覆盖，保证指纹与锚点同源
-        const anchorSel = selOverride.selSendButtonContainer || selOverride.selSendButton || c.selSendButtonContainer || c.selSendButton;   // 【修复R6】锚点统一出口（容器优先，与指纹取值基准同 precedence）
+        const fpArgs = () => (hasOverride ? selOverride : undefined); // 指纹/观察器共用同一份覆盖，保证指纹与锚点同源
+        const anchorSel = selOverride.selSendButtonContainer || selOverride.selSendButton || c.selSendButtonContainer || c.selSendButton;
+        // 【修复R6】锚点统一出口（容器优先，与指纹取值基准同 precedence）
         // 【修复R5】初始已选指纹从"编辑目标"的存量配置读取：cfgLoad 读的是运行时生效配置，
         // 编辑默认视图时会把站点配置的指纹预选进来再写回默认，读写两头串台
         const store = _loadStore();
@@ -2395,8 +2417,7 @@
         let selectedIdle = new Set(srcCfg.sendBtnIdleFingerprints || []);
         let selectedSendable = new Set(srcCfg.sendBtnSendableFingerprints || []);
         let stopWatch = null;
-        let stopAppearanceWatch = null;   // 【改·改动15】
-
+        let stopAppearanceWatch = null; // 【改·改动15】
         const renderBar = (msg) => {
             const mode = c.verifyMode || 'single';
             const canFinish = selectedBusy.size > 0;
@@ -2420,7 +2441,7 @@
             cards.innerHTML = listHtml || '<div style="color:#52525b;font-size:12px;text-align:center;padding:16px 0">等待按钮状态变化...</div>';
             cards.style.display = 'flex';
             bar.innerHTML = `
-                <div style="font-size:13px;color:#d4d4d8;text-align:center">${msg}</div>
+                <div style="font-size:13px;color:#d4d4d4;text-align:center">${msg}</div>
                 <div style="display:flex;gap:8px;align-items:center">
                     <button class="ag-btn ag-btn-g" id="ag-cal-stop">取消</button>
                     <button class="ag-btn ag-btn-p" id="ag-cal-finish" style="${canFinish ? '' : 'opacity:0.5;pointer-events:none'}">完成校准</button>
@@ -2436,7 +2457,7 @@
                         sendBtnIdleFingerprints: [...selectedIdle],
                         sendBtnSendableFingerprints: [...selectedSendable]
                     }, editTarget);
-                    _watchdogWarned = false;   // 【新增·看门狗】空闲态已校准，看门狗即刻生效
+                    _watchdogWarned = false; // 【新增·看门狗】空闲态已校准，看门狗即刻生效
                     log('OK', `校准完成！忙碌: ${selectedBusy.size}个, 空闲: ${selectedIdle.size}个, 可发送: ${selectedSendable.size}个`);
                     stopCalibration();
                 };
@@ -2447,15 +2468,18 @@
                     const fp = btn.dataset.fp;
                     const type = btn.dataset.type;
                     if (type === 'busy') {
-                        if (selectedBusy.has(fp)) selectedBusy.delete(fp); else selectedBusy.add(fp);
+                        if (selectedBusy.has(fp)) selectedBusy.delete(fp);
+                        else selectedBusy.add(fp);
                         selectedIdle.delete(fp);
                         selectedSendable.delete(fp);
                     } else if (type === 'idle') {
-                        if (selectedIdle.has(fp)) selectedIdle.delete(fp); else selectedIdle.add(fp);
+                        if (selectedIdle.has(fp)) selectedIdle.delete(fp);
+                        else selectedIdle.add(fp);
                         selectedBusy.delete(fp);
                         selectedSendable.delete(fp);
                     } else if (type === 'sendable') {
-                        if (selectedSendable.has(fp)) selectedSendable.delete(fp); else selectedSendable.add(fp);
+                        if (selectedSendable.has(fp)) selectedSendable.delete(fp);
+                        else selectedSendable.add(fp);
                         selectedBusy.delete(fp);
                         selectedIdle.delete(fp);
                     }
@@ -2463,35 +2487,38 @@
                 };
             });
         };
-
         const stopCalibration = () => {
-            if (stopWatch) { stopWatch(); stopWatch = null; }                    // 【改·改动15】观察器停止
-            if (stopAppearanceWatch) { stopAppearanceWatch(); stopAppearanceWatch = null; }   // 【改·改动15】
+            if (stopWatch) {
+                stopWatch();
+                stopWatch = null;
+            }
+            // 【改·改动15】观察器停止
+            if (stopAppearanceWatch) {
+                stopAppearanceWatch();
+                stopAppearanceWatch = null;
+            }
+            // 【改·改动15】
             bar.remove();
             cards.remove();
             _isCalibrating = false;
             showPanel();
         };
-
         renderBar('👇 请在下方正常聊天，脚本会自动捕获按钮的不同状态。<br><b style="color:#f472b6">【忙碌】=停止生成 | 【空闲】=AI说完 | 【可发送】=可以发送消息</b>');
-
         // 【改·改动15】300ms采样轮询 → 事件驱动：不再漏采短于300ms的瞬态(典型：一闪而过的忙碌态，恰是校准刚需)
-        const captureCurrent = () => {   // 【改·改动15】原interval回调体平移
-            const fp = _getSendBtnFingerprint(fpArgs());   // 【修复R6】指纹与锚点同源
+        const captureCurrent = () => {
+            // 【改·改动15】原interval回调体平移
+            const fp = _getSendBtnFingerprint(fpArgs()); // 【修复R6】指纹与锚点同源
             if (!fp) return;
             if (fp === 'ELEMENT_MISSING' || fp === 'CONTAINER_MISSING') {
                 if (!capturedMap.has(fp)) {
-                    capturedMap.set(fp, {
-                        html: `<span style="color:#ef4444;font-size:12px">⚠ 元素不存在 (${fp === 'CONTAINER_MISSING' ? '容器' : '按钮'})</span>`,
-                        bg: '#1a1a1a', color: '#ef4444'
-                    });
+                    capturedMap.set(fp, { html: `<span style="color:#ef4444;font-size:12px">⚠ 元素不存在 (${fp === 'CONTAINER_MISSING' ? '容器' : '按钮'})</span>`, bg: '#1a1a1a', color: '#ef4444' });
                     log('INFO', `捕获状态: ${fp} (#${capturedMap.size})`);
                     renderBar('👇 继续操作，或标记已捕获的状态后点击完成。<br><b style="color:#f472b6">【忙碌】=停止生成 | 【空闲】=AI说完 | 【可发送】=可以发送消息</b>');
                 }
                 return;
             }
             if (!capturedMap.has(fp)) {
-                const el = document.querySelector(anchorSel);   // 【修复R6】预览取材锚点与指纹同源
+                const el = document.querySelector(anchorSel); // 【修复R6】预览取材锚点与指纹同源
                 if (!el) return;
                 const cs = getComputedStyle(el);
                 // 【改·改动15】预览取材改为消毒克隆：innerHTML直塞卡片会让内联事件属性(onerror等)插入瞬间复活。
@@ -2499,7 +2526,9 @@
                 const safeClone = el.cloneNode(true);
                 safeClone.querySelectorAll('script, style, link').forEach(n => n.remove());
                 safeClone.querySelectorAll('*').forEach(n => {
-                    [...n.attributes].forEach(a => { if (/^on/i.test(a.name)) n.removeAttribute(a.name); });
+                    [...n.attributes].forEach(a => {
+                        if (/^on/i.test(a.name)) n.removeAttribute(a.name);
+                    });
                 });
                 const holder = document.createElement('div');
                 holder.appendChild(safeClone);
@@ -2508,19 +2537,19 @@
                 renderBar('👇 继续操作，或标记已捕获的状态后点击完成。<br><b style="color:#f472b6">【忙碌】=停止生成 | 【空闲】=AI说完 | 【可发送】=可以发送消息</b>');
             }
         };
-
-        stopWatch = _observeSendBtnFingerprint(captureCurrent, fpArgs());   // 【改·改动15】依赖改动14的观察器；【修复R6】覆盖选择器
+        stopWatch = _observeSendBtnFingerprint(captureCurrent, fpArgs());
+        // 【改·改动15】依赖改动14的观察器；【修复R6】覆盖选择器
         // 【新增·改动15】锚点未就绪兜底：观察器无锚点时不工作，挂body监听等目标出现后重挂(覆盖原轮询的迟到场景)
-        if (!document.querySelector(anchorSel)) {   // 【修复R6】锚点统一走 anchorSel
+        if (!document.querySelector(anchorSel)) {
+            // 【修复R6】锚点统一走 anchorSel
             stopAppearanceWatch = _waitSelector(anchorSel, () => {
                 if (stopWatch) stopWatch();
-                stopWatch = _observeSendBtnFingerprint(captureCurrent, fpArgs());   // 【修复R6】
+                stopWatch = _observeSendBtnFingerprint(captureCurrent, fpArgs()); // 【修复R6】
                 captureCurrent();
             });
         }
-        captureCurrent();   // 【新增·改动15】观察器只报变化，首态需主动采样
+        captureCurrent(); // 【新增·改动15】观察器只报变化，首态需主动采样
     }
-
     async function _waitForLLMFinish() {
         // 【改·改动14】200ms轮询 → 事件驱动观察器。覆盖改动4位置1：0值延时语义已吸收(0=立即放行，仅NaN回落500)
         const c = cfgLoad();
@@ -2550,21 +2579,18 @@
         log('INFO', `⏳ 等待延时 ${delay}ms...`);
         await new Promise(r => setTimeout(r, delay));
     }
-
     async function _waitForSendable() {
         // 【修复C】使用带超时的_waitFingerprint，移除Promise.race泄漏观察器
         const c = cfgLoad();
         const sendableList = c.sendBtnSendableFingerprints || [];
         if (sendableList.length === 0) return;
         log('INFO', '👀 等待可发送状态...(事件驱动)');
-        const WATCHDOG = 30000;   // 看门狗：安全阀非业务延时
+        const WATCHDOG = 30000; // 看门狗：安全阀非业务延时
         const hit = await _waitFingerprint(fp => !!fp && sendableList.includes(fp), WATCHDOG);
         if (hit) log('INFO', '🟢 检测到可发送状态');
         else log('WARN', `⚠️ 等待可发送状态超时(${WATCHDOG}ms)，强制继续`);
     }
-
     const _TICK_ROUNDS_STORE = 'pokeragent_tick_rounds';
-
     function _fireMemoryTick(answerCount) {
         const roundKey = location.href + '#' + answerCount;
         const keys = GM_getValue(_TICK_ROUNDS_STORE, []);
@@ -2574,28 +2600,26 @@
         GM_setValue(_TICK_ROUNDS_STORE, keys);
         GM_xmlhttpRequest({
             method: 'GET',
-            url: _agentEndpoint('/agent-memory-tick'),   // 【改·改动7】
+            url: _agentEndpoint('/agent-memory-tick'), // 【改·改动7】
             timeout: 3000,
             onload() { },
             onerror() { log('WARN', '记忆衰减信号发送失败（本回合温度未衰减）'); },
             ontimeout() { }
         });
     }
-
     function _pruneTickRounds() {
         const keys = GM_getValue(_TICK_ROUNDS_STORE, []);
         const prefix = location.href + '#';
         const kept = keys.filter(k => !k.startsWith(prefix));
         if (kept.length !== keys.length) GM_setValue(_TICK_ROUNDS_STORE, kept);
     }
-
     async function _injectMemoryIfNeeded() {
         const c = cfgLoad();
         const freq = parseInt(c.memoryInjectFrequency) || 0;
         if (freq <= 0) return;
         if (_roundCount - _lastMemoryInjectRound < freq) return;
         _lastMemoryInjectRound = _roundCount;
-        const injectUrl = _agentEndpoint('/agent-memory-inject');   // 【改·改动7】（c 保留，后面用 selInputBox）
+        const injectUrl = _agentEndpoint('/agent-memory-inject'); // 【改·改动7】（c 保留，后面用 selInputBox）
         return new Promise(resolve => {
             GM_xmlhttpRequest({
                 method: 'GET',
@@ -2626,7 +2650,7 @@
                                         if (taskStartIdx !== -1) {
                                             currentText = currentText.substring(0, taskStartIdx) + memoryBlock + currentText.substring(taskStartIdx);
                                         } else {
-                                            currentText = currentText + memoryBlock;   // 防御：无任务块时（看门狗轮）退回追加
+                                            currentText = currentText + memoryBlock; // 防御：无任务块时（看门狗轮）退回追加
                                         }
                                     }
                                     _directInput(input, currentText);
@@ -2644,7 +2668,6 @@
             });
         });
     }
-
     async function _checkAndDispatch() {
         if (_isProcessing || _cmdQueue.length === 0) return;
         _isProcessing = true;
@@ -2663,7 +2686,6 @@
         // 【删·记忆挪位】注入已挪至收口链 _tryFinalSend：任务全部完成后拉取的记忆才是最新
         _dispatch(batch);
     }
-
     function _dispatch(cmdBatch) {
         const c = cfgLoad();
         if (c.textCleanRules && Array.isArray(c.textCleanRules) && c.textCleanRules.length > 0) {
@@ -2672,7 +2694,11 @@
                 if (!str) return str;
                 return str.replace(/\\u([0-9a-fA-F]{4})|\\u\{([0-9a-fA-F]{1,6})\}|U\+([0-9a-fA-F]{4,6})/g, (match, p1, p2, p3) => {
                     const hex = p1 || p2 || p3;
-                    try { return String.fromCodePoint(parseInt(hex, 16)); } catch (e) { return match; }
+                    try {
+                        return String.fromCodePoint(parseInt(hex, 16));
+                    } catch (e) {
+                        return match;
+                    }
                 });
             };
             c.textCleanRules.forEach(rule => {
@@ -2687,7 +2713,10 @@
                     if (rule.isRegex) {
                         const regex = new RegExp(findStr, 'g');
                         const newCmd = cmdBatch.replace(regex, replaceStr);
-                        if (newCmd !== cmdBatch) { cmdBatch = newCmd; cleanCount++; }
+                        if (newCmd !== cmdBatch) {
+                            cmdBatch = newCmd;
+                            cleanCount++;
+                        }
                     } else {
                         if (cmdBatch.includes(findStr)) {
                             cmdBatch = cmdBatch.split(findStr).join(replaceStr);
@@ -2703,7 +2732,7 @@
         log('INFO', `🚀 捕获完整指令，立即发送至本地服务...`);
         GM_xmlhttpRequest({
             method: 'POST',
-            url: _agentEndpoint('/agent-exec'),   // 【改·改动7】
+            url: _agentEndpoint('/agent-exec'), // 【改·改动7】
             headers: { 'Content-Type': 'application/json' },
             data: JSON.stringify({ command: cmdBatch }),
             onload: (r) => {
@@ -2715,7 +2744,7 @@
                             log('OK', `📥 后端已接收，分配 ${data.task_ids.length} 个任务ID，建立SSE监听...`);
                             _taskList = [..._taskList, ...data.task_ids.map(id => ({ id, status: 'waiting', logs: [], notes: [], result: '' }))];
                             // 【改·修复M】跨批累积：一个回答的指令可分多个传输批次派发（流式执行特性），回执聚合到同一任务表，发送完成后才整体清空
-                            _sseRetryCount = 0;   // 【新增·修复】新批次重置重连预算（上批耗尽不影响本批重连能力）
+                            _sseRetryCount = 0; // 【新增·修复】新批次重置重连预算（上批耗尽不影响本批重连能力）
                             _initSSE();
                             _renderTaskBlock();
                             return;
@@ -2731,7 +2760,8 @@
                     _dispatchRetryCount = 0;
                     _isProcessing = false;
                     _checkAndDispatch();
-                    if (_tasksFinished && _allTasksTerminal()) _tryFinalSend();   // 【新增·修复M·自决】派发放弃后兜底收口：M-3后all-done队列非空时只派发不收口，若本批派发永久失败，存量done回执将无人收口（v48的all-done必达_tryFinalSend无此问题；不需要可删除此行）
+                    if (_tasksFinished && _allTasksTerminal()) _tryFinalSend();
+                    // 【新增·修复M·自决】派发放弃后兜底收口：M-3后all-done队列非空时只派发不收口，若本批派发永久失败，存量done回执将无人收口（v48的all-done必达_tryFinalSend无此问题；不需要可删除此行）
                 } else {
                     const delay = 3000 * Math.pow(2, _dispatchRetryCount - 1);
                     log('WARN', `${delay / 1000}秒后第${_dispatchRetryCount + 1}次重试...`);
@@ -2747,7 +2777,8 @@
                     _dispatchRetryCount = 0;
                     _isProcessing = false;
                     _checkAndDispatch();
-                    if (_tasksFinished && _allTasksTerminal()) _tryFinalSend();   // 【新增·修复M·自决】同上
+                    if (_tasksFinished && _allTasksTerminal()) _tryFinalSend();
+                    // 【新增·修复M·自决】同上
                 } else {
                     const delay = 3000 * Math.pow(2, _dispatchRetryCount - 1);
                     log('WARN', `无法连接本地服务，${delay / 1000}秒后第${_dispatchRetryCount + 1}次重试...`);
@@ -2758,7 +2789,6 @@
             }
         });
     }
-
     async function _decodeClipboardFile(resultText) {
         // 【改·改动8】解析逻辑原样保留，仅返回结构改字段：{ filename, size, bytes, beforeMarker }
         // 删除 text/base64 字段——全项目无任何消费点(已核实)；旧格式 text 仅用于日志字数统计
@@ -2779,7 +2809,7 @@
                 return null;
             }
             log('INFO', `📡 检测到大文件任务，开始下载: ${filename} (${sizeStr} bytes)`);
-            const bytes = await _downloadFileFromAgent(fileId);   // 【改·改动8】直取字节
+            const bytes = await _downloadFileFromAgent(fileId); // 【改·改动8】直取字节
             if (!bytes) return null;
             log('OK', `📄 文件下载完成: ${filename} (${sizeStr} bytes)`);
             return { filename, size: parseInt(sizeStr), bytes, beforeMarker };
@@ -2816,41 +2846,48 @@
                 const binaryStr = atob(base64Clean);
                 const bytes = new Uint8Array(binaryStr.length);
                 for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
-                const text = new TextDecoder('utf-8').decode(bytes);   // 【注·改动8】仅用于日志字数统计
+                const text = new TextDecoder('utf-8').decode(bytes);
+                // 【注·改动8】仅用于日志字数统计
                 log('OK', `📄 文件解码成功 (旧格式): ${filename} (${sizeStr} bytes → ${text.length} 字符)`);
-                return { filename, size: parseInt(sizeStr), bytes, beforeMarker };   // 【改·改动8】base64→bytes
+                return { filename, size: parseInt(sizeStr), bytes, beforeMarker };
+                // 【改·改动8】base64→bytes
             } catch (e) {
                 log('ERR', `旧格式Base64解码失败: ${e.message}`);
                 return null;
             }
         }
     }
-
     function _downloadFileFromAgent(fileId) {
         // 【改·改动8】XHR→GM_xmlhttpRequest：①绕开页面CORS(全脚本唯一走页面XHR的例外就此消灭)
         // ②规避Chrome PNA对 https页面→localhost 的预检限制 ③arraybuffer直取字节，
         // 免除 Array.from+fromCharCode逐字节+btoa 的大文件慢路径
-        const apiUrl = _agentEndpoint('/agent-file-download');   // 【改·改动8】依赖改动7
+        const apiUrl = _agentEndpoint('/agent-file-download'); // 【改·改动8】依赖改动7
         return new Promise((resolve) => {
             GM_xmlhttpRequest({
                 method: 'GET',
-                url: apiUrl + '?id=' + encodeURIComponent(fileId),   // 【改·改动8】顺手补URL编码(原裸拼)
+                url: apiUrl + '?id=' + encodeURIComponent(fileId), // 【改·改动8】顺手补URL编码(原裸拼)
                 responseType: 'arraybuffer',
-                timeout: 0,   // 大文件不限时，与SSE长连接同款约定
+                timeout: 0, // 大文件不限时，与SSE长连接同款约定
                 onload(r) {
-                    if (r.status === 200 && r.response) {   // 【修复G】去掉byteLength>0：0字节文件合法
-                        resolve(new Uint8Array(r.response));   // 【改·改动8】直返字节，不再base64往返
+                    if (r.status === 200 && r.response) {
+                        // 【修复G】去掉byteLength>0：0字节文件合法
+                        resolve(new Uint8Array(r.response)); // 【改·改动8】直返字节，不再base64往返
                     } else {
                         log('ERR', `文件下载失败 HTTP ${r.status}`);
                         resolve(null);
                     }
                 },
-                onerror() { log('ERR', '文件下载网络错误'); resolve(null); },
-                ontimeout() { log('ERR', '文件下载超时'); resolve(null); }
+                onerror() {
+                    log('ERR', '文件下载网络错误');
+                    resolve(null);
+                },
+                ontimeout() {
+                    log('ERR', '文件下载超时');
+                    resolve(null);
+                }
             });
         });
     }
-
     async function _doPasteFile(input, filename, fileSize, bytes) {
         // 【改·改动8】入参b64Data→bytes(Uint8Array)
         try {
@@ -2859,8 +2896,8 @@
             const mimeMap = {
                 'js': 'text/javascript', 'ts': 'text/typescript', 'html': 'text/html', 'css': 'text/css',
                 'json': 'application/json', 'md': 'text/markdown', 'py': 'text/x-python', 'txt': 'text/plain',
-                'xml': 'text/xml', 'csv': 'text/csv', 'java': 'text/x-java-source',
-                'gradle': 'text/plain', 'properties': 'text/plain', 'toml': 'text/plain', 'yml': 'text/yaml', 'yaml': 'text/yaml'
+                'xml': 'text/xml', 'csv': 'text/csv', 'java': 'text/x-java-source', 'gradle': 'text/plain',
+                'properties': 'text/plain', 'toml': 'text/plain', 'yml': 'text/yaml', 'yaml': 'text/yaml'
             };
             const file = new File([bytes], filename, { type: mimeMap[ext] || 'text/plain' });
             input.focus();
@@ -2881,23 +2918,23 @@
             log('ERR', `文件粘贴失败: ${err.message}`);
         }
     }
-
     // 【新增·修复】任务终态判定：done 与 killed 均为终态。
     // 旧版所有收口点只认 done，killed 任务把 every() 永久钉死为 false → _isProcessing 焊死、代理变砖
     function _allTasksTerminal() {
         return _taskList.length > 0 && _taskList.every(t => t.status === 'done' || t.status === 'killed');
     }
-
     // 【新增·修复】全终态收口统一出口：渲染回执 + 释放派发通道 + 收口或接力。
     // 原逻辑内联在 _handleSSEData 尾部，replay_done 对账路径需要复用故提取
     function _finalizeIfAllTerminal() {
         _renderTaskBlock();
         if (!_allTasksTerminal()) return;
         if (_sseEventSource) {
-            try { _sseEventSource.abort(); } catch (e) { }
+            try {
+                _sseEventSource.abort();
+            } catch (e) { }
             _sseEventSource = null;
         }
-        _isProcessing = false;   // 本传输批次飞行结束即放行：后续批次立即串行接力
+        _isProcessing = false; // 本传输批次飞行结束即放行：后续批次立即串行接力
         _tasksFinished = true;
         if (_cmdQueue.length > 0) {
             _checkAndDispatch();
@@ -2905,7 +2942,6 @@
             _tryFinalSend();
         }
     }
-
     // 【修复R10】回执块构建单出口:原 _renderTaskBlock 与 _buildExpectedInputFromTaskList 是整段
     // 复制粘贴的两份构建逻辑(done/killed/running/waiting 四分支 + 文件标记替换 + note拼接),
     // 改一处忘一处 = 输入框渲染与验证预期漂移 = 验证假失败。提取为共享纯函数,两处消费同一份产出
@@ -2941,12 +2977,11 @@
         block += TASK_END;
         return block;
     }
-
     function _renderTaskBlock() {
         const c = cfgLoad();
         const input = document.querySelector(c.selInputBox);
         if (!input) return;
-        const block = _buildTaskBlock();   // 【修复R10】构建逻辑收敛到共享出口
+        const block = _buildTaskBlock(); // 【修复R10】构建逻辑收敛到共享出口
         let currentText = '';
         if (input.tagName === 'TEXTAREA' || input.tagName === 'INPUT') {
             currentText = input.value;
@@ -2965,12 +3000,13 @@
             if (prefix) prefix += '\n';
         }
         const finalText = prefix + block + suffix;
-        _directInput(input, finalText);   // 【修复R12】死参数 false 清除：改动17已移除append形参，多余实参被JS静默忽略
+        _directInput(input, finalText); // 【修复R12】死参数 false 清除：改动17已移除append形参，多余实参被JS静默忽略
     }
-
     function _initSSE() {
         if (_sseEventSource) {
-            try { _sseEventSource.abort(); } catch (e) { }
+            try {
+                _sseEventSource.abort();
+            } catch (e) { }
             _sseEventSource = null;
         }
         // 【新增·修复】新连接接管：取消在途重连计划，避免双连接并行
@@ -2978,7 +3014,7 @@
             clearTimeout(_sseRetryJob);
             _sseRetryJob = null;
         }
-        const streamUrl = _agentEndpoint('/agent-stream');   // 【改·改动7】
+        const streamUrl = _agentEndpoint('/agent-stream'); // 【改·改动7】
         let _seenLen = 0;
         let _pending = '';
         const _flushComplete = (buffer) => {
@@ -2998,24 +3034,24 @@
                 }
             }
         };
-        _sseReplaySeen = new Set();   // 【新增·修复】对账集合按连接重置
-        const handle = GM_xmlhttpRequest({   // 【修复R4】句柄先落本地 const，回调内做换代自检
+        _sseReplaySeen = new Set(); // 【新增·修复】对账集合按连接重置
+        const handle = GM_xmlhttpRequest({ // 【修复R4】句柄先落本地 const，回调内做换代自检
             method: 'GET',
-            url: streamUrl,   // 【改·改动7】
+            url: streamUrl, // 【改·改动7】
             headers: { 'Accept': 'text/event-stream' },
             timeout: 0,
             // 【修复R4】四个回调入口统一加句柄守卫：GM 规范未承诺 abort() 后不再回调。旧连接的迟到
             // onerror 若无守卫会执行 _sseEventSource = null，误杀继任连接的句柄 → 连接仍在跑但句柄丢失，
             // 下次重连 abort 不到它 → 双连接并行、事件双投递
             onprogress: (resp) => {
-                if (_sseEventSource !== handle) return;   // 【修复R4】
-                _sseRetryCount = 0;   // 【新增·修复】收到数据 = 链路健康，重试预算归零
+                if (_sseEventSource !== handle) return; // 【修复R4】
+                _sseRetryCount = 0; // 【新增·修复】收到数据 = 链路健康，重试预算归零
                 const newData = _pending + resp.responseText.slice(_seenLen);
                 _seenLen = resp.responseText.length;
                 _flushComplete(newData);
             },
             onload: () => {
-                if (_sseEventSource !== handle) return;   // 【修复R4】
+                if (_sseEventSource !== handle) return; // 【修复R4】
                 if (_pending.trim()) {
                     _flushComplete(_pending + '\n\n');
                 }
@@ -3027,7 +3063,7 @@
                 _scheduleSSEReconnect('连接关闭');
             },
             onerror: (err) => {
-                if (_sseEventSource !== handle) return;   // 【修复R4】
+                if (_sseEventSource !== handle) return; // 【修复R4】
                 _pending = '';
                 log('ERR', `SSE 连接异常断开: ${err.error || ''}`);
                 _sseEventSource = null;
@@ -3036,13 +3072,12 @@
                 _scheduleSSEReconnect('连接异常');
             },
             ontimeout: () => {
-                if (_sseEventSource !== handle) return;   // 【修复R4】
+                if (_sseEventSource !== handle) return; // 【修复R4】
                 log('WARN', 'SSE 连接超时（不应发生）');
             }
         });
-        _sseEventSource = handle;   // 【修复R4】回调均为异步触发，此行同步执行必先于任何回调，守卫比较基准成立
+        _sseEventSource = handle; // 【修复R4】回调均为异步触发，此行同步执行必先于任何回调，守卫比较基准成立
     }
-
     // 【新增·修复】SSE 断线重连调度：指数退避；预算耗尽后未终态任务标记 killed 收口
     function _scheduleSSEReconnect(reason) {
         // 无未终态任务时不重连：正常收尾的连接关闭 / abort 自身触发的回调都在此被过滤
@@ -3055,21 +3090,20 @@
                     t.result = 'SSE 连接中断且重连失败，任务状态未知';
                 }
             }
-            _tasksFinished = true;      // 传输批次已死：进入可收口状态（_tryFinalSend 门口检查此标志）
-            _isProcessing = false;      // 放行派发通道
+            _tasksFinished = true; // 传输批次已死：进入可收口状态（_tryFinalSend 门口检查此标志）
+            _isProcessing = false; // 放行派发通道
             _finalizeIfAllTerminal();
             return;
         }
         const delay = Math.min(SSE_RECONNECT_BASE_MS * Math.pow(2, _sseRetryCount), SSE_RECONNECT_CAP_MS);
         _sseRetryCount++;
-        log('WARN', `SSE ${reason}，${delay / 1000}s 后第 ${_sseRetryCount}/${SSE_RECONNECT_MAX} 次重连...`);
+        log('WARN', `SSE ${reason}，${delay / 1000}s 后第${_sseRetryCount}/${SSE_RECONNECT_MAX} 次重连...`);
         _sseRetryJob = setTimeout(() => {
             _sseRetryJob = null;
             // 重连前复核：等待期间任务可能已全终态（收口完成 / 会话清空），避免空连
             if (_taskList.some(t => t.status !== 'done' && t.status !== 'killed')) _initSSE();
         }, delay);
     }
-
     function _handleSSEData(data) {
         if (data.id === 'all') {
             // 【新增·修复】回放结束哨兵：后端重启会清空注册表，重连后"本地有任务、回放无事件"
@@ -3115,7 +3149,6 @@
         }
         _finalizeIfAllTerminal();
     }
-
     async function _tryFinalSend() {
         // 【改·修复M】收口语义=回答边界。任务表跨批累积；本函数在"全done+队列空"时尝试收口，
         // 等待LLM期间出现新指令/新批次则让位（不清任务表），由其完成后的all-done再次触发，稳定后一次发送
@@ -3125,7 +3158,8 @@
             const epoch = _sessionEpoch;
             // 等待LLM说完：期间派发通道畅通（_isProcessing已在all-done处放行），流式执行不停摆
             await _waitForLLMFinish();
-            if (epoch !== _sessionEpoch) {   // 【原改动11守卫①】等待LLM期间发生停止/重初始化
+            if (epoch !== _sessionEpoch) {
+                // 【原改动11守卫①】等待LLM期间发生停止/重初始化
                 log('WARN', '🪦 会话已重置，放弃本次回执校验流程');
                 _isProcessing = false;
                 _taskList = [];
@@ -3179,10 +3213,10 @@
             }
             // 【原改动1】重试参数解析：NaN回落默认，0为合法值（至少1次尝试、0间隔）
             const _vt = parseInt(c.verifyRetryTimes);
-            const retryTimes = isNaN(_vt) ? 30 : Math.max(1, _vt);   // 0次会连验证都不做，钳到1
+            const retryTimes = isNaN(_vt) ? 30 : Math.max(1, _vt); // 0次会连验证都不做，钳到1
             const _vi = parseInt(c.verifyRetryInterval);
             const retryInterval = isNaN(_vi) ? 1000 : Math.max(0, _vi);
-            let verified = false;   // 【原改动1】验证结果闸门：耗尽重试仍失败必须中止发送
+            let verified = false; // 【原改动1】验证结果闸门：耗尽重试仍失败必须中止发送
             for (let i = 1; i <= retryTimes; i++) {
                 log('INFO', `🛡️ 回执验证 #${i}/${retryTimes}`);
                 _renderTaskBlock();
@@ -3194,14 +3228,15 @@
                 //(expectedInput 以 TASK_START 开头,相等必包含),恒假分支误导读者以为存在独立验证路径。
                 // expectedInput 声明随之删除(零剩余消费点,_buildExpectedInputFromTaskList 整函数已删)
                 if (currentInput.includes(TASK_START)) {
-                    verified = true;   // 【原改动1】
+                    verified = true; // 【原改动1】
                     log('OK', '✅ 回执验证通过，准备发送');
                     break;
                 }
                 log('WARN', '❌ 回执验证失败，内容不一致或无区块标记。准备强制覆盖。');
                 if (i < retryTimes) await new Promise(r => setTimeout(r, retryInterval));
             }
-            if (!verified) {   // 【原改动1】失败出口：原先带着被站点框架回滚的脏输入框继续发送
+            if (!verified) {
+                // 【原改动1】失败出口：原先带着被站点框架回滚的脏输入框继续发送
                 log('ERR', `🛡️ 回执验证 ${retryTimes} 次后仍未通过，放弃发送（输入框保持现状供人工检查）`);
                 _isProcessing = false;
                 _taskList = [];
@@ -3213,12 +3248,12 @@
                 input.focus();
                 for (const task of _taskList) {
                     if (task._fileData) {
-                        await _doPasteFile(input, task._fileData.filename, task._fileData.size, task._fileData.bytes);   // 【原改动8】base64→bytes
+                        await _doPasteFile(input, task._fileData.filename, task._fileData.size, task._fileData.bytes); // 【原改动8】base64→bytes
                     }
                 }
             }
             await _waitForSendable();
-            const debounceDelay = Math.max(0, parseInt(c.sendDebounceDelay) || 0);   // 【原改动4】钳制负值
+            const debounceDelay = Math.max(0, parseInt(c.sendDebounceDelay) || 0); // 【原改动4】钳制负值
             if (debounceDelay > 0) {
                 log('INFO', `⏳ 发送防抖延时 ${debounceDelay}ms...`);
                 await new Promise(r => setTimeout(r, debounceDelay));
@@ -3233,26 +3268,27 @@
             }
             if (_cmdQueue.length > 0 || !_allTasksTerminal()) {
                 log('INFO', '↩️ 发射前发现新指令/未完成任务，让位，稍后统一发送');
-                return;   // 不清任务表：新批次完成后all-done再次收口
+                return; // 不清任务表：新批次完成后all-done再次收口
             }
             log('INFO', '🚀 触发最终发送');
             _executeSend(input);
-            _suppressWatchdog = true;   // 【新增·看门狗】收口发送后→LLM新回答出现前抑制抢叫（LLM尚未看到回执）
+            _suppressWatchdog = true; // 【新增·看门狗】收口发送后→LLM新回答出现前抑制抢叫（LLM尚未看到回执）
             _taskList = [];
             _tasksFinished = false;
-            _checkAndDispatch();   // 兜底接力（正常路径队列空，空转无害）
+            _checkAndDispatch(); // 兜底接力（正常路径队列空，空转无害）
         } finally {
             _finalSendInProgress = false;
         }
     }
-
     function _trySendByClick() {
         const c = cfgLoad();
         if (c.selSendButtonContainer) {
             // 【修复R22】容器查询语法守卫：非法选择器裸调会抛 SyntaxError 炸穿 _executeSend，
             // 变成 unhandled rejection（发送链静默死亡，调试台无日志）
             let container = null;
-            try { container = document.querySelector(c.selSendButtonContainer); } catch (e) {
+            try {
+                container = document.querySelector(c.selSendButtonContainer);
+            } catch (e) {
                 log('ERR', `发送按钮容器选择器语法错误: "${c.selSendButtonContainer}" - ${e.message}`);
                 return false;
             }
@@ -3263,7 +3299,9 @@
             if (c.selSendButton) {
                 // 【修复R22】精确定位语法守卫：异常时跳过精确定位，落入下方容器内自动查找分支
                 let btn = null;
-                try { btn = container.querySelector(c.selSendButton); } catch (e) {
+                try {
+                    btn = container.querySelector(c.selSendButton);
+                } catch (e) {
                     log('WARN', `发送按钮选择器语法错误: "${c.selSendButton}" - ${e.message}，回退容器内自动查找`);
                 }
                 if (btn) {
@@ -3287,7 +3325,9 @@
         }
         // 【修复R22】裸按钮分支同款守卫
         let btn = null;
-        try { btn = document.querySelector(c.selSendButton); } catch (e) {
+        try {
+            btn = document.querySelector(c.selSendButton);
+        } catch (e) {
             log('ERR', `发送按钮选择器语法错误: "${c.selSendButton}" - ${e.message}`);
             return false;
         }
@@ -3299,7 +3339,6 @@
         log('INFO', '👆 点击发送按钮发送');
         return true;
     }
-
     /* ================================================================
      * 6.6 看门狗叫醒（v58 事件源解耦重构）
      * 旧版挂在主流程mutation扫描的"无新指令"出口上——指令流的失败分支，
@@ -3308,24 +3347,21 @@
      * 新版：独立事件源=按钮指纹迁移（busy→idle边缘触发，复用修复H三层观察器），
      * 与主流程（文本流/抓指令）正交。工作时段天然错开：主流程在LLM说话时，看门狗只在其说完后。
      * 判定链：门1静默位 → 门3总开关 → 门4空闲电平 → [防抖A:DOM静默确认,可关]
-     *         → 门2成对指令让位 → 门5输入框空 → [防抖B:复用_waitForLLMFinish+_waitForSendable+防抖延时] → 开叫
+     * → 门2成对指令让位 → 门5输入框空 → [防抖B:复用_waitForLLMFinish+_waitForSendable+防抖延时] → 开叫
      * 防循环闭环依赖主流程扫描的disarmed置位/重新武装（见_scanAnswers，勿删）：
      * 叫醒→LLM回double_check→主流程置disarmed→本迁移判定被门1挡住
      * ================================================================ */
-
-    let _watchdogJudging = false;    // 判定链在途互斥：防抖A/B窗口内新迁移事件不得重入（两链并行会抢发送）
-    let _watchdogObsStop = null;     // 常驻指纹观察器停止句柄（生命周期=agent会话）
-    let _watchdogPrevFp = null;      // 边缘检测电平基准：上一采样时刻的指纹（迁移=电平跳变命中边缘谓词）
-
+    let _watchdogJudging = false; // 判定链在途互斥：防抖A/B窗口内新迁移事件不得重入（两链并行会抢发送）
+    let _watchdogObsStop = null; // 常驻指纹观察器停止句柄（生命周期=agent会话）
+    let _watchdogPrevFp = null; // 边缘检测电平基准：上一采样时刻的指纹（迁移=电平跳变命中边缘谓词）
     function _destroyWatchdogObserver() {
         if (_watchdogObsStop) {
             _watchdogObsStop();
             _watchdogObsStop = null;
         }
-        _watchdogJudging = false;   // 【微调】停止/重挂时释放判定链互斥，防旧链永挂导致新链永久静默
+        _watchdogJudging = false; // 【微调】停止/重挂时释放判定链互斥，防旧链永挂导致新链永久静默
         _watchdogPrevFp = null;
     }
-
     /**
      * 布防：挂常驻指纹观察器做busy→idle边缘检测。首态电平初始化为当前指纹——
      * 首态即空闲不补触发（错过即错过，下一个回答轮自然接管，保持纯边缘语义）。
@@ -3334,7 +3370,7 @@
     function _installWatchdogObserver() {
         _destroyWatchdogObserver();
         const c = cfgLoad();
-        if (!c.showWatchdog) return;   // 总开关关闭：零布防
+        if (!c.showWatchdog) return; // 总开关关闭：零布防
         if ((c.sendBtnIdleFingerprints || []).length === 0) {
             if (!_watchdogWarned) {
                 _watchdogWarned = true;
@@ -3346,17 +3382,16 @@
             log('WARN', '🐕 看门狗依赖聊天容器/回答元素选择器，未配置则不布防');
             return;
         }
-        _watchdogPrevFp = _getSendBtnFingerprint();   // 电平基准=当前态，杜绝启动瞬间的假迁移
+        _watchdogPrevFp = _getSendBtnFingerprint(); // 电平基准=当前态，杜绝启动瞬间的假迁移
         _watchdogObsStop = _observeSendBtnFingerprint(() => {
             const fp = _getSendBtnFingerprint();
-            if (fp === _watchdogPrevFp) return;   // 指纹取值未变（无关属性抖动）：非电平跳变，丢弃
+            if (fp === _watchdogPrevFp) return; // 指纹取值未变（无关属性抖动）：非电平跳变，丢弃
             const prev = _watchdogPrevFp;
             _watchdogPrevFp = fp;
-            if (_watchdogEdgeHit(prev, fp)) _watchdogTrigger();   // 边缘命中→判定链，fire-and-forget
+            if (_watchdogEdgeHit(prev, fp)) _watchdogTrigger(); // 边缘命中→判定链，fire-and-forget
         });
         log('INFO', '🐕 看门狗已布防：监听按钮指纹迁移 (事件驱动)');
     }
-
     /** 边缘谓词：prev不在触发侧电平 && now在触发侧。单验证=脱离忙碌；双验证=迁入空闲∪可发送 */
     function _watchdogEdgeHit(prevFp, nowFp) {
         const c = cfgLoad();
@@ -3370,7 +3405,6 @@
         };
         return !on(prevFp) && on(nowFp);
     }
-
     /**
      * 防抖A：容器DOM静默确认。迁移到空闲后监听聊天容器，任意文本/结构变化重置计时，
      * 静默满quietMs视为输出真正落定（防"按钮先空闲、最后token后落盘"的先触发竞态）。
@@ -3380,7 +3414,11 @@
         return new Promise(resolve => {
             const c = cfgLoad();
             const scope = document.querySelector(c.selChatContainer);
-            if (!scope) { resolve(); return; }   // 容器丢失：跳过静默确认，后续门2自读兜底
+            if (!scope) {
+                resolve();
+                return;
+            }
+            // 容器丢失：跳过静默确认，后续门2自读兜底
             let mo = null, timer = null;
             const settle = () => {
                 if (mo) mo.disconnect();
@@ -3393,38 +3431,37 @@
             });
             mo.observe(scope, { childList: true, subtree: true, characterData: true });
             // 不监听attributes：滚动态class变化不刷计时
-            timer = setTimeout(settle, quietMs);   // 首计时：静默可能本就已达标
+            timer = setTimeout(settle, quietMs);
+            // 首计时：静默可能本就已达标
         });
     }
-
     /** 门1快速预筛：三重静默位任一为真即静默（判定链内多处复查共用） */
     function _watchdogGate1() {
         return _watchdogDisarmed || _watchdogActive || _suppressWatchdog || !cfgLoad().showWatchdog;
     }
-
     async function _watchdogTrigger() {
-        if (_watchdogJudging) return;   // 在途互斥：判定链占据防抖窗口期间丢弃新迁移事件
-        if (_watchdogGate1()) return;   // 门1预筛（廉价，防抖前先挡）
+        if (_watchdogJudging) return; // 在途互斥：判定链占据防抖窗口期间丢弃新迁移事件
+        if (_watchdogGate1()) return; // 门1预筛（廉价，防抖前先挡）
         const c = cfgLoad();
         const idleList = c.sendBtnIdleFingerprints || [];
-        if (idleList.length === 0) return;   // 未校准（安装器已警告过，此处静默）
+        if (idleList.length === 0) return; // 未校准（安装器已警告过，此处静默）
         const fp = _getSendBtnFingerprint();
-        if (!fp || !idleList.includes(fp)) return;   // 门4：触发侧电平失配（边缘检测与判定链之间的窗口期变化）
+        if (!fp || !idleList.includes(fp)) return; // 门4：触发侧电平失配（边缘检测与判定链之间的窗口期变化）
         _watchdogJudging = true;
-        const epoch = _sessionEpoch;   // 作废基准：停止/重初始化后在途链自弃
+        const epoch = _sessionEpoch; // 作废基准：停止/重初始化后在途链自弃
         try {
             // ── 防抖A：DOM静默确认（0=关）──
             const quietMs = Math.max(0, parseInt(c.watchdogQuietMs) || 0);
             if (quietMs > 0) await _watchdogQuietWait(quietMs);
-            if (epoch !== _sessionEpoch) return;   // 苏醒守卫
-            if (_watchdogGate1()) return;   // 防抖A期间状态可能变化，复查门1
+            if (epoch !== _sessionEpoch) return; // 苏醒守卫
+            if (_watchdogGate1()) return; // 防抖A期间状态可能变化，复查门1
             // ── 门2 成对指令判定：自读最后回答全文（与主流程游标坐标系彻底解耦）。
             // 成对【cmd】...【/cmd】= 指令流程的地盘，让位。孤立闭标签/正文提及字面量不再误伤，
             // 孤立开标签（流式截断）指令未执行 → 会叫（合理）──
             const scope = document.querySelector(c.selChatContainer);
             if (!scope) return;
             const answers = scope.querySelectorAll(c.selAnswerItem);
-            if (answers.length === 0) return;   // 无回答元素：无判定对象，不叫
+            if (answers.length === 0) return; // 无回答元素：无判定对象，不叫
             const lastText = answers[answers.length - 1].textContent || '';
             if (/【cmd】[\s\S]*?【\/cmd】/.test(lastText)) return;
             // ── 门5 输入框非空（人工输入中/回执滞留/none已填）→ 等下个空闲窗口 ──
@@ -3435,20 +3472,24 @@
             // ── 防抖B：复用收口链同款指纹验证（单双验证+waitDelayAfterDone）。
             // 触发点已在空闲→正常时序即时通过、生效的是延时；异常时序（按钮先空闲）下真等待 ──
             await _waitForLLMFinish();
-            if (epoch !== _sessionEpoch) return;   // 苏醒守卫
-            if (_watchdogGate1()) return;   // 等待窗口复查（防抖B期间收口可能置suppress）
+            if (epoch !== _sessionEpoch) return; // 苏醒守卫
+            if (_watchdogGate1()) return; // 等待窗口复查（防抖B期间收口可能置suppress）
             // ── 开叫：置位→填框→发送链（与收口链同序：可发送态等待+防抖延时+复用_executeSend）──
             _watchdogActive = true;
             log('INFO', '🐕 看门狗叫醒：本次回答未检测到指令，发送二次确认...');
             _directInput(input, c.watchdogMsg || SITE_DEFAULTS.watchdogMsg);
-            input.dispatchEvent(new Event('input', { bubbles: true }));   // 通知站点框架（激活发送按钮）
+            input.dispatchEvent(new Event('input', { bubbles: true })); // 通知站点框架（激活发送按钮）
             await _waitForSendable();
             const debounceDelay = Math.max(0, parseInt(cfgLoad().sendDebounceDelay) || 0);
             if (debounceDelay > 0) {
                 log('INFO', `⏳ 发送防抖延时 ${debounceDelay}ms...`);
                 await new Promise(r => setTimeout(r, debounceDelay));
             }
-            if (epoch !== _sessionEpoch) { _watchdogActive = false; return; }   // 发射前终检
+            if (epoch !== _sessionEpoch) {
+                _watchdogActive = false;
+                return;
+            }
+            // 发射前终检
             if (_executeSend(input)) {
                 // 发送成功：active保持到新回答出现（主流程轮次切换复位）；期间busy指纹+active双挡重复叫
                 log('INFO', '🐕 叫醒消息已发出，等待回复（【double_check】解除武装 / 新指令恢复武装）');
@@ -3461,51 +3502,48 @@
             _watchdogJudging = false;
         }
     }
-
     // 【修复R19】看门狗状态复位单出口:此前 6 处散装复位各自手写子集(全清/清4/清3/清2),
     // 每加一个状态字段要人肉同步 N 处,漏一处=幽灵状态。收敛后新字段只需在此函数声明。
     // opts.keepDisarmed: 轮次边界保留解除武装语义(double_check后新回答不叫,新指令出现才重新武装);
     // opts.full: 会话终结级,附带清 warned 一次性告警;opts.resetTick: 清记忆tick防重标志
     function _resetWatchdogState(opts = {}) {
-        _watchdogActive = false;      // 叫醒周期进行中——所有复位场景都清
-        _suppressWatchdog = false;    // 收口发送抑制窗口——同上
-        if (!opts.keepDisarmed) _watchdogDisarmed = false;   // 已解除武装——轮次边界保留
-        if (opts.full) _watchdogWarned = false;              // 空闲态未校准一次性警告——仅会话终结级清
-        if (opts.resetTick) _roundTicked = false;            // 记忆tick防重——按场景
+        _watchdogActive = false; // 叫醒周期进行中——所有复位场景都清
+        _suppressWatchdog = false; // 收口发送抑制窗口——同上
+        if (!opts.keepDisarmed) _watchdogDisarmed = false; // 已解除武装——轮次边界保留
+        if (opts.full) _watchdogWarned = false; // 空闲态未校准一次性警告——仅会话终结级清
+        if (opts.resetTick) _roundTicked = false; // 记忆tick防重——按场景
     }
-
     function _executeSend(input) {
         const c = cfgLoad();
         const mode = c.autoSendMode || 'click';
         switch (mode) {
             case 'none':
                 log('INFO', '⏸️ 自动发送已关闭，仅填入输入框');
-                return true;   // 【改·看门狗】none=交由人工发送，视为已处理（看门狗靠"框非空+轮次切换"闭环）
+                return true; // 【改·看门狗】none=交由人工发送，视为已处理（看门狗靠"框非空+轮次切换"闭环）
             case 'enter':
                 try {
                     _trySendByEnter(input);
                     log('INFO', '⏎ 回车发送');
-                    return true;   // 【改·看门狗】返回true
+                    return true; // 【改·看门狗】返回true
                 } catch (err) {
                     log('ERR', `回车发送失败: ${err.message}`);
-                    return false;   // 【改·看门狗】返回false
+                    return false; // 【改·看门狗】返回false
                 }
             case 'click':
             default: {
                 const clicked = _trySendByClick();
-                if (clicked) return true;   // 【改·看门狗】返回true
+                if (clicked) return true; // 【改·看门狗】返回true
                 log('WARN', '发送按钮不可用，回退到回车发送');
                 try {
                     _trySendByEnter(input);
-                    return true;   // 【改·看门狗】返回true
+                    return true; // 【改·看门狗】返回true
                 } catch (err) {
                     log('ERR', `回车发送也失败: ${err.message}`);
-                    return false;   // 【改·看门狗】返回false
+                    return false; // 【改·看门狗】返回false
                 }
             }
         }
     }
-
     function _directInput(input, text) {
         // 【改·改动17】移除append参数：全部调用传false，分支为死代码（多余实参JS静默忽略，调用点无需改动）
         input.focus();
@@ -3520,23 +3558,20 @@
             document.execCommand('insertText', false, text);
         }
     }
-
     function _trySendByEnter(input) {
         ['keydown', 'keypress', 'keyup'].forEach(evtType => {
             input.dispatchEvent(new KeyboardEvent(evtType, {
                 key: 'Enter', code: 'Enter', keyCode: 13, which: 13,
-                charCode: evtType === 'keypress' ? 13 : 0,
-                bubbles: true, cancelable: true, composed: true
+                charCode: evtType === 'keypress' ? 13 : 0, bubbles: true, cancelable: true, composed: true
             }));
         });
     }
-
     function _smartWait(input, opts = {}) {
         // 【修复R21】50ms采样轮询 → 事件驱动：监听父容器子节点变化，任意变化重置静默计时，
         // 静默满 STABLE_MS 视为站点框架消化完成；maxWait 超时兜底。比原版更严格——原版两次采样
         // 之间的"加了又删"净零变化会被误判稳定。expectValue/interval/stableNeed 三参数零消费点，一并删除
         const { checkDOM = false, maxWait = 3000 } = opts;
-        const STABLE_MS = 150;   // 等价原版 50ms×3 次连续采样稳定的静默判据
+        const STABLE_MS = 150; // 等价原版 50ms×3 次连续采样稳定的静默判据
         return new Promise(resolve => {
             let settled = false;
             let stableTimer = null;
@@ -3562,14 +3597,11 @@
             safetyTimer = setTimeout(settle, maxWait);
         });
     }
-
     /* ================================================================
      * 6.5 发送模式选择器
      * ================================================================ */
-
     let _toggleEl = null;
-    let _togglePosRaf = 0;   // 【新增·修复D】rAF合并句柄
-
+    let _togglePosRaf = 0; // 【新增·修复D】rAF合并句柄
     function _scheduleToggleUpdate() {
         // 【新增·修复D】布局读合并：全局观察器每mutation批次+scroll capture逐帧触发定位，
         // 每次两连发getBoundingClientRect强制布局。rAF收敛到每帧最多一次，事件驱动性质不变。
@@ -3579,12 +3611,16 @@
             _updateTogglePosition();
         });
     }
-
     function _initAutoSendToggle() {
         _ensureStyles();
         _destroyAutoSendToggle();
         let c;
-        try { c = cfgLoad(); } catch (e) { console.error('[Agent] cfgLoad异常:', e); return; }
+        try {
+            c = cfgLoad();
+        } catch (e) {
+            console.error('[Agent] cfgLoad异常:', e);
+            return;
+        }
         if (!c.showAutoSendToggle || (!c.selSendButton && !c.selSendButtonContainer)) return;
         const mode = c.autoSendMode || 'click';
         const freq = parseInt(c.memoryInjectFrequency);
@@ -3649,7 +3685,7 @@
         const refreshPortVal = () => {
             if (_runtimePort > 0) {
                 portVal.textContent = _runtimePort;
-                portVal.style.color = '#ef4444';   // 覆盖态红色警示偏离配置
+                portVal.style.color = '#ef4444'; // 覆盖态红色警示偏离配置
             } else {
                 portVal.textContent = _cfgPortLabel();
                 portVal.style.color = '';
@@ -3666,17 +3702,20 @@
                 log('WARN', `🔌 端口非法(0-65535): ${inp.value}`);
                 return;
             }
-            _runtimePort = v;   // 仅内存，不调用 cfgSaveRuntime
+            _runtimePort = v; // 仅内存，不调用 cfgSaveRuntime
             refreshPortVal();
             portBody.style.display = 'none';
             log('INFO', v === 0 ? '🔌 端口已恢复跟随配置' : `🔌 端口已临时切换为 ${v}（下次请求生效，不写入配置，刷新后失效）`);
         };
-        _toggleEl.querySelector('#ag-as-port-ok').onclick = (e) => { e.stopPropagation(); applyPort(); };
+        _toggleEl.querySelector('#ag-as-port-ok').onclick = (e) => {
+            e.stopPropagation();
+            applyPort();
+        };
         _toggleEl.querySelector('#ag-as-port-inp').onkeydown = (e) => {
-            e.stopPropagation();   // 防回车/按键泄漏给宿主站点（浮窗内输入不该触发站点快捷键）
+            e.stopPropagation(); // 防回车/按键泄漏给宿主站点（浮窗内输入不该触发站点快捷键）
             if (e.key === 'Enter') applyPort();
         };
-        refreshPortVal();   // 初始渲染：浮窗随 initAgent 重建，覆盖态从这里恢复显示
+        refreshPortVal(); // 初始渲染：浮窗随 initAgent 重建，覆盖态从这里恢复显示
         const memHead = _toggleEl.querySelector('#ag-as-mem-head');
         const memBody = _toggleEl.querySelector('#ag-as-mem-body');
         const applyFreq = (n) => {
@@ -3696,7 +3735,10 @@
             memBody.style.display = (memBody.style.display === 'block') ? 'none' : 'block';
         };
         _toggleEl.querySelectorAll('.ag-as-mem-opt').forEach(opt => {
-            opt.onclick = (e) => { e.stopPropagation(); applyFreq(parseInt(opt.dataset.freq)); };
+            opt.onclick = (e) => {
+                e.stopPropagation();
+                applyFreq(parseInt(opt.dataset.freq));
+            };
         });
         _toggleEl.querySelector('#ag-as-mem-custom-ok').onclick = (e) => {
             e.stopPropagation();
@@ -3716,12 +3758,13 @@
                 if (cb) cb.checked = next;
             }
             // 【新增·看门狗解耦】浮窗开关即时挂/卸观察器（面板保存走initAgent重启，无需此步）
-            if (next) _installWatchdogObserver(); else _destroyWatchdogObserver();
+            if (next) _installWatchdogObserver();
+            else _destroyWatchdogObserver();
             log('INFO', `🐕 看门狗已${next ? '开启' : '关闭'}`);
         };
         _toggleEl.onclick = (e) => e.stopPropagation();
         // 【改·改动16】500ms定位轮询 → 事件驱动三通道：
-        // ①借道initAgent的全局_domObserver(零新增观察成本) ②窗口resize ③任意滚动(capture)
+        // ①借道initAgent的全局_domObserver(零新增观察成本) ②窗口resize ③任意滚动
         // 残余盲区：纯CSS transform动画的视觉位移不触发DOM事件(布局逻辑不受影响，接受)
         window.addEventListener('resize', _scheduleToggleUpdate);
         document.addEventListener('scroll', _scheduleToggleUpdate, true);
@@ -3730,20 +3773,19 @@
             _updateSliderPos();
         }, 100);
     }
-
     function _memFreqLabel(freq) {
         const n = parseInt(freq);
         return (!n || n <= 0) ? '关闭' : `每${n}轮`;
     }
-
     // 【新增】端口标签取值：解析 apiUrl 展示配置端口；显式端口缺失时回落协议默认端口
     function _cfgPortLabel() {
         try {
             const u = new URL(cfgLoad().apiUrl);
             return u.port || (u.protocol === 'https:' ? '443' : '80');
-        } catch (e) { return '?'; }
+        } catch (e) {
+            return '?';
+        }
     }
-
     function _updateSliderPos() {
         if (!_toggleEl) return;
         const c = cfgLoad();
@@ -3760,7 +3802,6 @@
         const top = optRect.top - railRect.top + optRect.height / 2 - 5;
         thumb.style.top = top + 'px';
     }
-
     function _updateTogglePosition() {
         if (!_toggleEl) return;
         const c = cfgLoad();
@@ -3772,7 +3813,11 @@
         let btn = null;
         for (const sel of [c.selSendButton, c.selSendButtonContainer]) {
             if (!sel) continue;
-            try { btn = document.querySelector(sel); } catch (e) { btn = null; }
+            try {
+                btn = document.querySelector(sel);
+            } catch (e) {
+                btn = null;
+            }
             if (btn) break;
         }
         if (!btn) return;
@@ -3780,61 +3825,77 @@
         // 【修复R15】零尺寸并入隐藏分支:按钮从布局消失(display:none/未挂载)时 rect 归零,
         // 原版裸 return 让浮窗残留原地——视口外分支有隐藏,零尺寸漏了
         if ((br.width === 0 && br.height === 0) || br.bottom < 0 || br.top > innerHeight || br.right < 0 || br.left > innerWidth) {
-            if (_toggleEl.style.display !== 'none') _toggleEl.style.display = 'none';   // 【改·改动16】防自激：值未变不落笔
+            if (_toggleEl.style.display !== 'none') _toggleEl.style.display = 'none';
+            // 【改·改动16】防自激：值未变不落笔
             return;
         }
-        if (_toggleEl.style.display !== 'flex') _toggleEl.style.display = 'flex';   // 【改·改动16】
+        if (_toggleEl.style.display !== 'flex') _toggleEl.style.display = 'flex';
+        // 【改·改动16】
         const tr = _toggleEl.getBoundingClientRect();
         const pos = c.autoSendTogglePos || 'right';
         let left, top;
         switch (pos) {
-            case 'right': left = br.right; top = br.top + br.height / 2 - tr.height / 2; break;
-            case 'left': left = br.left - tr.width; top = br.top + br.height / 2 - tr.height / 2; break;
-            case 'top': left = br.left + br.width / 2 - tr.width / 2; top = br.top - tr.height; break;
-            case 'bottom': left = br.left + br.width / 2 - tr.width / 2; top = br.bottom; break;
+            case 'right':
+                left = br.right;
+                top = br.top + br.height / 2 - tr.height / 2;
+                break;
+            case 'left':
+                left = br.left - tr.width;
+                top = br.top + br.height / 2 - tr.height / 2;
+                break;
+            case 'top':
+                left = br.left + br.width / 2 - tr.width / 2;
+                top = br.top - tr.height;
+                break;
+            case 'bottom':
+                left = br.left + br.width / 2 - tr.width / 2;
+                top = br.bottom;
+                break;
         }
         // 【改·改动16】防自激写守卫：本函数被借道全局MutationObserver调用，浮窗自身style变更也是mutation；
         // 无条件写会造成 写→mutation→写 自激风暴，必须只在值实际变化时落笔
         if (_toggleEl.style.left !== left + 'px') _toggleEl.style.left = left + 'px';
         if (_toggleEl.style.top !== top + 'px') _toggleEl.style.top = top + 'px';
     }
-
     function _destroyAutoSendToggle() {
         if (_togglePosRaf) {
             cancelAnimationFrame(_togglePosRaf);
             _togglePosRaf = 0;
-        }   // 【新增·修复D】
-        window.removeEventListener('resize', _scheduleToggleUpdate);        // 【改·修复D】成对移除
-        document.removeEventListener('scroll', _scheduleToggleUpdate, true);   // 【改·修复D】
+        }
+        // 【新增·修复D】
+        window.removeEventListener('resize', _scheduleToggleUpdate);
+        // 【改·修复D】成对移除
+        document.removeEventListener('scroll', _scheduleToggleUpdate, true);
+        // 【改·修复D】
         if (_toggleEl) {
             _toggleEl.remove();
             _toggleEl = null;
         }
     }
-
     /* ================================================================
      * 7. 启动入口
      * ================================================================ */
-
     GM_registerMenuCommand('⚙️ Agent 配置面板', showPanel);
-    GM_registerMenuCommand('🧪 剪贴板闸门自检', _gateSelfTest);   // 【新增·改动9】按需自检：零剪贴板污染
+    GM_registerMenuCommand('🧪 剪贴板闸门自检', _gateSelfTest);
+    // 【新增·改动9】按需自检：零剪贴板污染
     _registerEnableMenus();
-
     // 【修复R20】白名单语义收紧:原版 always 模式下非白名单页面也跑 _pollConfig 配置轮询
     // (先于 selector 检查启动)、注册定时器——白名单实际只 gate 了剪贴板闸门，名不副实。
     // 收紧为非白名单页面零运行时。用户在面板添加白名单保存时走 `if (isWhitelisted()) initAgent()`
     // 自动启动，闭环不断
     if (_getEnableState() !== 'disabled' && isWhitelisted()) {
-        _ensureStyles();           // 【修复R14】
-        _installClipboardHooks();  // document-start抢位(原行内 isWhitelisted 判断已上移合并)
-        const start = () => {      // 【改·改动13+修复R7】
+        _ensureStyles();
+        // 【修复R14】
+        _installClipboardHooks();
+        // document-start抢位(原行内 isWhitelisted 判断已上移合并)
+        const start = () => {
+            // 【改·改动13+修复R7】
             if (cfgLoad().debugMode) initDebugUI();
-            initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));   // 【修复R17】
+            initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`)); // 【修复R17】
         };
         if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
         else start();
     }
-
     async function _scanAnswers(currentContainer, answerSel) {
         try {
             _heartbeatCounter++;
@@ -3843,7 +3904,7 @@
             if (!freshContainer) return;
             if (freshContainer !== currentContainer) {
                 log('WARN', '🚨 检测到聊天容器被替换，重置状态...');
-                initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));   // 【修复R17】
+                initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`)); // 【修复R17】
                 return;
             }
             const answers = [...currentContainer.querySelectorAll(answerSel)];
@@ -3880,19 +3941,21 @@
                     _lastAnswerCount = 0;
                     _currentRoundSent.clear();
                     _cmdScanCursor = 0;
-                    ++_sessionEpoch;    // 会话级作废：清空前发出的在途扫描，苏醒后必须丢弃
+                    ++_sessionEpoch; // 会话级作废：清空前发出的在途扫描，苏醒后必须丢弃
                     _pruneTickRounds();
                     // 【新增·元素减少】清空前若有在途回执，先渲染进输入框（回执照常回，不发送）——停机语义对齐
                     if (_cmdQueue.length > 0 || _taskList.some(t => t.status !== 'done' && t.status !== 'killed')) {
                         _renderTaskBlock();
                     }
                     _cmdQueue = [];
-                    _taskList = [];   // 【新增·修复M】清空在途回执：累积式任务表若不清，僵尸done任务会混入下一回答的回执。
-                    _sseRetryCount = 0;   // 【新增·修复】重连预算随任务表一并归零（防旧预算耗尽误杀新会话任务）
-                    _tasksFinished = false;   // 【新增·修复M】清空后任务表为空，all-done恒不成立；_isProcessing本分支已放行，无死锁，
+                    _taskList = [];
+                    // 【新增·修复M】清空在途回执：累积式任务表若不清，僵尸done任务会混入下一回答的回执。
+                    _sseRetryCount = 0; // 【新增·修复】重连预算随任务表一并归零（防旧预算耗尽误杀新会话任务）
+                    _tasksFinished = false;
+                    // 【新增·修复M】清空后任务表为空，all-done恒不成立；_isProcessing本分支已放行，无死锁，
                     // 在途批次的过期SSE事件因找不到任务被丢弃
                     _isProcessing = false;
-                    _resetWatchdogState({ resetTick: true });   // 【修复R19】清空=全新会话
+                    _resetWatchdogState({ resetTick: true }); // 【修复R19】清空=全新会话
                     log('WARN', '🚨 对话被清空，重置状态...');
                 }
                 // sameConversation=true：不重置。落到下方 _knownAnswers = answers 自然换绑新引用；
@@ -3915,33 +3978,34 @@
                         if (_cmdQueue.length > 0 || _isProcessing) {
                             // 停机：回执照常渲染进输入框（用户可见现场），但不发送不派发，清空全部流程状态
                             log('ERR', '🛑 检测到回答元素减少且存在在途指令/任务，按配置停机：回执已渲染，不发送，保持静止');
-                            _renderTaskBlock();   // 回执照常回（仅渲染）
-                            _cmdQueue = [];       // 丢弃未派发指令（在途dispatch重试醒来后队列空，自然空转）
-                            _taskList = [];       // 清任务表（回执已渲染，信息不丢）
+                            _renderTaskBlock(); // 回执照常回（仅渲染）
+                            _cmdQueue = []; // 丢弃未派发指令（在途dispatch重试醒来后队列空，自然空转）
+                            _taskList = []; // 清任务表（回执已渲染，信息不丢）
                             _tasksFinished = false;
                             _isProcessing = false;
                         } else {
                             log('WARN', `🐕 检测到回答元素减少(${_lastAnswerCount}→${answers.length})，按配置过滤：坐标拉满防重放，去重表保留`);
-                            _pruneTickRounds();   // 过滤也清本页tick记录：防新回答轮数与旧轮撞key
+                            _pruneTickRounds(); // 过滤也清本页tick记录：防新回答轮数与旧轮撞key
                         }
                         // 公共复位：坐标系对齐新现实；去重表保留（本坐标系继续防重放，下次轮次切换自然清空）
                         _knownAnswers = answers;
                         _lastAnswerCount = answers.length;
                         _lastAnswerEl = lastAnswer;
                         _resetWatchdogState({ keepDisarmed: true });
-                        return;   // 游标已拉满，本轮无指令可扫，到此为止
+                        return; // 游标已拉满，本轮无指令可扫，到此为止
                     }
-                    _pruneTickRounds();   // 允许减少：维持原行为
+                    _pruneTickRounds();
+                    // 允许减少：维持原行为
                 }
                 _lastAnswerCount = answers.length;
                 _lastAnswerEl = lastAnswer;
                 _currentRoundSent.clear();
                 _cmdScanCursor = 0;
-                _resetWatchdogState({ keepDisarmed: true, resetTick: true });   // 【修复R19】新回答轮
+                _resetWatchdogState({ keepDisarmed: true, resetTick: true }); // 【修复R19】新回答轮
                 log('DEBUG', `🔄 轮次切换: 共${answers.length}个回答，去重表与游标已复位`);
             } else if (lastAnswer !== _lastAnswerEl) {
                 _lastAnswerEl = lastAnswer;
-                _resetWatchdogState({ keepDisarmed: true, resetTick: true });   // 【修复R19】元素重建(重新生成)同轮复位
+                _resetWatchdogState({ keepDisarmed: true, resetTick: true }); // 【修复R19】元素重建(重新生成)同轮复位
             }
             const rawText = lastAnswer.textContent;
             // 【新增·看门狗】解除武装检测：严格字面【double_check】（按裁决不宽容匹配）。
@@ -4008,7 +4072,7 @@
                     _roundCount++;
                     _fireMemoryTick(answers.length);
                 }
-                _watchdogDisarmed = false;   // 【新增·看门狗】新指令出现：重新武装
+                _watchdogDisarmed = false; // 【新增·看门狗】新指令出现：重新武装
                 textLogs.forEach(([lv, msg]) => log(lv, msg));
                 for (const cmdStr of newCmds) {
                     _cmdQueue.push(cmdStr);
@@ -4024,63 +4088,85 @@
                     log('DEBUG', `📍 游标推进至 ${_cmdScanCursor} / ${snapshotRaw.length}`);
                 }
             }
-            if (newCmds.length > 0 && !_isProcessing) _checkAndDispatch();   // fire-and-forget，勿加 await
+            if (newCmds.length > 0 && !_isProcessing) _checkAndDispatch(); // fire-and-forget，勿加 await
         } catch (err) {
             console.error('[Agent-ERR] 扫描异常:', err);
         }
     }
-
     /**
      * 【新增·改动13】选择器出现监听：元素已在则立即回调，否则挂body观察器等它出现。事件驱动，零轮询。
      * @returns {Function} 取消等待
      */
     function _waitSelector(sel, cb) {
         let el = null;
-        try { el = document.querySelector(sel); } catch (e) { return () => { }; }   // 语法错误：放弃(调用方已log)
-        if (el) { cb(el); return () => { }; }
+        try {
+            el = document.querySelector(sel);
+        } catch (e) {
+            return () => { };
+        }
+        // 语法错误：放弃(调用方已log)
+        if (el) {
+            cb(el);
+            return () => { };
+        }
         const mo = new MutationObserver(() => {
             let hit = null;
-            try { hit = document.querySelector(sel); } catch (_) { }
+            try {
+                hit = document.querySelector(sel);
+            } catch (_) { }
             if (hit) {
                 mo.disconnect();
                 cb(hit);
             }
         });
         mo.observe(document.body || document.documentElement, { childList: true, subtree: true });
-        return () => { try { mo.disconnect(); } catch (e) { } };
+        return () => {
+            try {
+                mo.disconnect();
+            } catch (e) { }
+        };
     }
-
     async function initAgent() {
-        const token = ++_initToken;   // 【改·改动2】领取令牌（原先重入无任何防护，会双轮询链+观察器泄漏）
+        const token = ++_initToken;
+        // 【改·改动2】领取令牌（原先重入无任何防护，会双轮询链+观察器泄漏）
         if (_containerWaitStop) {
             _containerWaitStop();
             _containerWaitStop = null;
-        }   // 【新增·修复E】清理旧容器等待观察器
-        log('DEBUG', `🔄 initAgent #${token}`);   // 【新增·改动2】令牌日志，便于确认并发时旧链作废
+        }
+        // 【新增·修复E】清理旧容器等待观察器
+        log('DEBUG', `🔄 initAgent #${token}`);
+        // 【新增·改动2】令牌日志，便于确认并发时旧链作废
         if (_domObserver) {
             _domObserver.disconnect();
             _domObserver = null;
         }
         // 【删·改动2】原 _pollTimer clearInterval 死代码
-        _scanPending = false;   // 【改·修复J】勿重置_scanRunning：旧泵在途会自然排空，强行清零会放出第二泵重现并发
+        _scanPending = false;
+        // 【改·修复J】勿重置_scanRunning：旧泵在途会自然排空，强行清零会放出第二泵重现并发
         _installClipboardHooks();
         // 【修·R16】文案纠偏:闸门是常驻布防、只装不卸——卸载+重装会让页面bundle
         // 缓存的旧包装与重装的新包装并存(广播双发),幂等哨兵正是为此而设。透传设计保证常驻零副作用
         _pollConfigActive = true;
-        _pollConfigSeq = token;   // 【新增·改动2】本轮轮询链绑定令牌
-        try { await _syncInitialConfig(); } catch (e) { log('WARN', `初始配置同步失败(不影响运行): ${e.message}`); }
-        if (token !== _initToken) return;   // 【新增·改动2】挂起恢复点守卫：期间有更新初始化或已停止，本次作废
+        _pollConfigSeq = token;
+        // 【新增·改动2】本轮轮询链绑定令牌
+        try {
+            await _syncInitialConfig();
+        } catch (e) {
+            log('WARN', `初始配置同步失败(不影响运行): ${e.message}`);
+        }
+        if (token !== _initToken) return;
+        // 【新增·改动2】挂起恢复点守卫：期间有更新初始化或已停止，本次作废
         _pollConfig(token);
         _lastAnswerEl = null;
         _lastAnswerCount = 0;
         _currentRoundSent.clear();
         _cmdScanCursor = 0;
         ++_sessionEpoch;
-        _finalSendInProgress = false;   // 【新增·修复M·自决】重初始化释放收口互斥（旧收口器有epoch守卫自弃，不会双发送）
-        _noAnswerCount = 0;             // 【新增·看门狗/tick】状态全复位
+        _finalSendInProgress = false; // 【新增·修复M·自决】重初始化释放收口互斥（旧收口器有epoch守卫自弃，不会双发送）
+        _noAnswerCount = 0; // 【新增·看门狗/tick】状态全复位
         _resetWatchdogState({ full: true, resetTick: true });
         _initAutoSendToggle();
-        _installWatchdogObserver();     // 【新增·看门狗解耦】布防指纹迁移观察器（依赖校准/选择器，缺则静默跳过）
+        _installWatchdogObserver(); // 【新增·看门狗解耦】布防指纹迁移观察器（依赖校准/选择器，缺则静默跳过）
         const c = cfgLoad();
         const selector = c.selChatContainer;
         if (!selector) {
@@ -4089,7 +4175,9 @@
             return;
         }
         let currentContainer;
-        try { currentContainer = document.querySelector(selector); } catch (e) {
+        try {
+            currentContainer = document.querySelector(selector);
+        } catch (e) {
             log('ERR', `容器选择器语法错误: "${selector}" - ${e.message}`);
             return;
         }
@@ -4098,7 +4186,8 @@
             log('WARN', `找不到容器 ${selector}，已挂监听，出现后自动启动`);
             _containerWaitStop = _waitSelector(selector, () => {
                 _containerWaitStop = null;
-                if (token === _initToken) initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));   // 【修复R17】
+                if (token === _initToken) initAgent().catch(e => log('ERR', `initAgent 异常: ${e.message}`));
+                // 【修复R17】
             });
             return;
         }
@@ -4115,7 +4204,7 @@
         // v44靠document-idle+1.5s启动延时掩盖了该竞态，改动13删除延时后暴露
         const requestScan = () => {
             _scanPending = true;
-            if (_scanRunning) return;   // 在途泵会带走新置位的批次
+            if (_scanRunning) return; // 在途泵会带走新置位的批次
             _scanRunning = true;
             queueMicrotask(async () => {
                 try {
@@ -4129,7 +4218,8 @@
             });
         };
         _domObserver = new MutationObserver((mutations) => {
-            _scheduleToggleUpdate();   // 【改·修复D】浮窗随动：借道全局观察器(内部有防自激写守卫，不会引发mutation风暴)
+            _scheduleToggleUpdate();
+            // 【改·修复D】浮窗随动：借道全局观察器(内部有防自激写守卫，不会引发mutation风暴)
             // 【修复R1】自身UI命中只跳过该条mutation，绝不陪葬整批——原版 return 退出整个回调，
             // 调试面板每条日志(#agent-debug 在 PICKER_IDS 链上)/浮窗定位更新，都会把同批次的聊天mutation一起丢弃。
             // 语义由"批内不含自身UI才扫描"修正为"批内存在任一条真实聊天mutation即扫描"(存在性判断，命中即停)
@@ -4138,19 +4228,23 @@
                 if (!el) continue;
                 let selfUI = false;
                 for (let n = el; n && n !== document.body; n = n.parentElement) {
-                    if (PICKER_IDS.has(n.id)) { selfUI = true; break; }
+                    if (PICKER_IDS.has(n.id)) {
+                        selfUI = true;
+                        break;
+                    }
                 }
-                if (selfUI) continue;   // 自身UI：弃本条，批内其余mutation继续甄别
-                requestScan();          // 首条真实聊天mutation：触发扫描，剩余无需再看
+                if (selfUI) continue; // 自身UI：弃本条，批内其余mutation继续甄别
+                requestScan();
+                // 首条真实聊天mutation：触发扫描，剩余无需再看
                 break;
             }
         });
         _domObserver.observe(document.body, { childList: true, subtree: true, characterData: true });
         // 【新增】初始扫描：页面刷新后聊天记录里已存在的现成指令属于"存量"，DOM不变则监听永不触发。
         // 建立监听后立即主动扫一次，抓取存量指令。fire-and-forget，不阻塞initAgent返回
-        requestScan();   // 【改·修复J】存量扫描也走泵，杜绝初始扫描与mutation扫描并发
+        requestScan();
+        // 【改·修复J】存量扫描也走泵，杜绝初始扫描与mutation扫描并发
     }
-
     function esc(s) {
         // 【改·改动5】补齐引号转义：esc的产物同时用于元素文本和HTML属性(title="...")两种场景
         const d = document.createElement('div');
@@ -4158,5 +4252,4 @@
         return d.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     }
     // 【删·改动5】escAttr 函数删除（与 esc 等价，冗余；_renderRules 两处调用已改为 esc）
-
 })();
